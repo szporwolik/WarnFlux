@@ -56,7 +56,13 @@
            data-lbl-none="{{tr .Lang "meshtastic.nodes_none_pinned"}}">
         <button type="button" class="page-tab active" role="tab" aria-selected="true" data-nodes="pinned">{{tr .Lang "meshtastic.nodes_pinned"}}</button>
         <button type="button" class="page-tab" role="tab" aria-selected="false" data-nodes="all">{{tr .Lang "meshtastic.nodes_all"}}</button>
+        <button type="button" class="btn-ghost btn-small mesh-keyrefresh" id="mesh-keyrefresh"
+                data-busy="{{tr .Lang "meshtastic.keyrefresh_busy"}}"
+                data-ok="{{tr .Lang "meshtastic.keyrefresh_ok"}}"
+                data-fail="{{tr .Lang "meshtastic.keyrefresh_fail"}}"
+                title="{{tr .Lang "meshtastic.keyrefresh_hint"}}">{{tr .Lang "meshtastic.keyrefresh"}}</button>
       </div>
+      <p class="muted mesh-keyrefresh-note" id="mesh-keyrefresh-note" hidden></p>
       <div id="mesh-nodes">
         {{template "mesh_nodes" .}}
       </div>
@@ -171,6 +177,42 @@
   <script src="/static/app.js?v={{.Commit}}" defer></script>
   <script src="/static/leaflet/leaflet.js"></script>
   <script>
+  // Key refresh: asks every node on the configured channels to re-announce its
+  // NodeInfo. It is the only way to repair a peer whose cached public key went
+  // stale — the station then sees "no response" on direct messages forever.
+  (function () {
+    var btn = document.getElementById("mesh-keyrefresh");
+    var note = document.getElementById("mesh-keyrefresh-note");
+    if (!btn || !note) { return; }
+    btn.addEventListener("click", function () {
+      var csrfEl = document.querySelector('form input[name="csrf"]');
+      btn.disabled = true;
+      note.hidden = false;
+      note.textContent = btn.dataset.busy || "asking for NodeInfo…";
+      fetch("/api/meshtastic/nodeinfo", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        credentials: "same-origin",
+        body: "csrf=" + encodeURIComponent(csrfEl ? csrfEl.value : "")
+      }).then(function (r) {
+        if (r.status === 401) { window.location.href = "/login"; return null; }
+        if (!r.ok) { return r.text().then(function (t) { throw new Error(t || r.status); }); }
+        return r.json();
+      }).then(function (d) {
+        if (!d) { return; }
+        var chs = (d.channels || []).join(", ");
+        note.textContent = (btn.dataset.ok || "NodeInfo refresh sent") + (chs ? " (" + chs + ")" : "");
+        if (d.failed && d.failed.length) {
+          note.textContent += " — " + (btn.dataset.fail || "failed") + ": " + d.failed.join("; ");
+        }
+      }).catch(function (e) {
+        note.textContent = (btn.dataset.fail || "failed") + ": " + (e && e.message ? e.message : e);
+      }).then(function () {
+        btn.disabled = false;
+      });
+    });
+  })();
+
   // Per-node traceroute ("trace" buttons in the heard-nodes table).
   // Delegated: the polled fragment replaces the rows, the listener stays.
   // The result opens in a modal dialog instead of an inline flash.

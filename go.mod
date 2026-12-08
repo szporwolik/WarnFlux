@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	github.com/eclipse/paho.mqtt.golang v1.5.1
-	github.com/gorilla/websocket v1.5.3
+	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/kabili207/meshtastic-go v0.0.0-20260624025602-9c9c0dd8bd84
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	go.bug.st/serial v1.8.0

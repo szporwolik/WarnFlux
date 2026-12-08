@@ -1059,6 +1059,10 @@ type Hub struct {
 	sendGate  chan struct{}
 	pending   map[uint32]*pendingSend // by device-assigned packet id
 	echoQueue []*pendingSend          // sent but the echo (id) not seen yet
+	// channelEnabled marks the device channels that are actually configured
+	// (role PRIMARY or SECONDARY): a NodeInfo refresh asks one channel at a
+	// time, and a disabled slot has no one listening on it.
+	channelEnabled []bool
 	// retryLater holds sends that are due for a retry but did not get the
 	// transmission slot. They stay OUT of echoQueue on purpose: an entry there
 	// claims the next answer the device reports, and a send that never reached
@@ -2253,6 +2257,10 @@ func (h *Hub) populateFromState(st *client.DeviceState) {
 			h.channels = append(h.channels, make([]string, grow)...)
 			h.channelKeys = append(h.channelKeys, make([][]byte, grow)...)
 		}
+		if idx >= len(h.channelEnabled) {
+			h.channelEnabled = append(h.channelEnabled, make([]bool, idx+1-len(h.channelEnabled))...)
+		}
+		h.channelEnabled[idx] = ch.GetRole() != pb.Channel_DISABLED
 		if name := strings.TrimSpace(ch.GetSettings().GetName()); name != "" {
 			h.channels[idx] = name
 		}
@@ -3513,6 +3521,82 @@ func (h *Hub) forgetNodeInfoAsk(to uint32) {
 	h.mu.Lock()
 	delete(h.nodeInfoAsked, to)
 	h.mu.Unlock()
+}
+
+// EnabledChannels lists the device channel indices that are actually
+// configured (PRIMARY or SECONDARY), ascending: the channels a station-wide
+// NodeInfo refresh has to ask on.
+func (h *Hub) EnabledChannels() []int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]int, 0, len(h.channelEnabled))
+	for idx, on := range h.channelEnabled {
+		if on {
+			out = append(out, idx)
+		}
+	}
+	return out
+}
+
+// RefreshPeerKeys asks every node listening on one channel to re-announce its
+// NodeInfo, and with it its public key.
+//
+// This is the fix for the one direct-message failure the station cannot repair
+// itself: a peer whose cached public key went stale. The radio keeps encrypting
+// with the old key, the peer cannot decode the frame and stays silent, and
+// nothing in the acknowledgment path ever reports a key problem — the station
+// only sees "no response" and keeps believing the key is fine. A BROADCAST ask
+// is used on purpose: it is channel-encrypted, so it reaches the peer even when
+// the direct-message key is wrong, and its answer refreshes that key.
+//
+// The frames ride the send bookkeeping as placeholders, like every other frame
+// whose answer the device reports, so an unrelated text message never consumes
+// their queueStatus.
+func (h *Hub) RefreshPeerKeys(ctx context.Context, channelIdx int) error {
+	if channelIdx < 0 || channelIdx > 7 {
+		return fmt.Errorf("meshtastic: channel %d is outside 0-7", channelIdx)
+	}
+	h.mu.Lock()
+	conn := h.conn
+	h.mu.Unlock()
+	if conn == nil || !conn.IsConnected() {
+		return errDeviceNotConnected
+	}
+	if err := h.acquireSend(ctx); err != nil {
+		return fmt.Errorf("meshtastic: node info refresh cancelled: %w", err)
+	}
+	defer h.releaseSend()
+	// A request written to a link that just died is worth one more try on the
+	// replacement session, exactly like a text message: the write never reached
+	// the device, so the retry cannot duplicate anything on the air.
+	for attempt := 0; ; attempt++ {
+		at := time.Now()
+		p := &pendingSend{to: core.BroadcastNodeID.Uint32(), at: at, lastTry: at, text: "\x00nodeinfo", probe: true}
+		err := h.transmit(p, &pb.ToRadio{PayloadVariant: &pb.ToRadio_Packet{Packet: &pb.MeshPacket{
+			To:       core.BroadcastNodeID.Uint32(),
+			Channel:  uint32(channelIdx),
+			HopLimit: tracerouteHopLimit,
+			PayloadVariant: &pb.MeshPacket_Decoded{Decoded: &pb.Data{
+				Portnum:      pb.PortNum_NODEINFO_APP,
+				WantResponse: true,
+			}},
+		}}}, conn, at)
+		if err == nil {
+			return nil
+		}
+		h.dropPending(p)
+		if attempt >= 1 {
+			return fmt.Errorf("meshtastic: node info refresh failed: %w", err)
+		}
+		if ctx.Err() != nil {
+			return fmt.Errorf("meshtastic: node info refresh cancelled: %w", ctx.Err())
+		}
+		fresh, waitErr := h.awaitConn(ctx, linkSendWait, conn)
+		if waitErr != nil {
+			return fmt.Errorf("meshtastic: node info refresh failed: %w", err)
+		}
+		conn = fresh
+	}
 }
 
 // pairByRoutingLocked recovers the send behind a ROUTING_APP frame whose

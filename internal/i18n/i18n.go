@@ -666,6 +666,11 @@ var en = map[string]string{
 
 	"meshmap.filter_all":           "All",
 	"meshtastic.nodes_all":         "All nodes",
+	"meshtastic.keyrefresh":        "Refresh keys (NodeInfo)",
+	"meshtastic.keyrefresh_hint":   "Asks every node on the configured channels to re-announce its NodeInfo and public key. Use it when direct messages to a node fail with no response: the answer repairs a stale key on either side.",
+	"meshtastic.keyrefresh_busy":   "asking for NodeInfo…",
+	"meshtastic.keyrefresh_ok":     "NodeInfo refresh sent",
+	"meshtastic.keyrefresh_fail":   "refresh failed",
 	"meshtastic.nodes_pinned":      "★ Pinned only",
 	"meshtastic.nodes_none_pinned": "No pinned nodes in the directory.",
 	"meshmap.filter_15m":           "15 min",
@@ -2006,6 +2011,11 @@ var pl = map[string]string{
 
 	"meshmap.filter_all":           "Wszystkie",
 	"meshtastic.nodes_all":         "Wszystkie węzły",
+	"meshtastic.keyrefresh":        "Odśwież klucze (NodeInfo)",
+	"meshtastic.keyrefresh_hint":   "Prosi wszystkie węzły na skonfigurowanych kanałach o ponowne ogłoszenie NodeInfo i klucza publicznego. Użyj, gdy wiadomości bezpośrednie do węzła kończą się brakiem odpowiedzi — odpowiedź naprawia nieaktualny klucz po którejkolwiek stronie.",
+	"meshtastic.keyrefresh_busy":   "pytam o NodeInfo…",
+	"meshtastic.keyrefresh_ok":     "Zażądano NodeInfo",
+	"meshtastic.keyrefresh_fail":   "odświeżenie nie powiodło się",
 	"meshtastic.nodes_pinned":      "★ Tylko przypięte",
 	"meshtastic.nodes_none_pinned": "Brak przypiętych węzłów w katalogu.",
 	"meshmap.filter_15m":           "15 min",

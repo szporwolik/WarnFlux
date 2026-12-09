@@ -262,13 +262,21 @@ func (s *Store) flushMessageIDs() error {
 	s.msgMu.Lock()
 	if len(s.msgQueue) == 0 {
 		s.msgMu.Unlock()
+		// A batch may still be in flight: wait it out, so a caller that judges
+		// the rows on disk (PruneMessageIDs) never looks at a table the writer
+		// has not finished filling.
+		s.msgWriteMu.Lock()
+		s.msgWriteMu.Unlock()
 		return nil
 	}
 	batch := s.msgQueue
 	s.msgQueue = nil
 	s.msgMu.Unlock()
 
-	if err := s.writeMessageIDs(batch); err != nil {
+	s.msgWriteMu.Lock()
+	err := s.writeMessageIDs(batch)
+	s.msgWriteMu.Unlock()
+	if err != nil {
 		s.msgMu.Lock()
 		s.msgQueue = append(batch, s.msgQueue...)
 		wake := s.msgWake

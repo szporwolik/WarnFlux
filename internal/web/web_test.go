@@ -1890,7 +1890,10 @@ func TestPublicWeatherAPI(t *testing.T) {
 			} `json:"daily"`
 		} `json:"forecasts"`
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	// The station feeds land asynchronously; wait for the three reports this
+	// test judges by name instead of for a count that can be met by the wrong
+	// three, and give a loaded runner more than two seconds to publish them.
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		resp, body := env.get("/api/weather")
 		if resp.StatusCode != http.StatusOK {
@@ -1915,7 +1918,11 @@ func TestPublicWeatherAPI(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &view); err != nil {
 			t.Fatalf("weather payload: %s: %v", body, err)
 		}
-		if len(view.Reports) >= 3 {
+		seen := map[string]bool{}
+		for _, r := range view.Reports {
+			seen[r.Name] = true
+		}
+		if seen["SP9WX"] && seen["SP9WY"] && seen["Niepołomice"] {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)

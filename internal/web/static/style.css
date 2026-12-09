@@ -2159,6 +2159,27 @@ a.group-chip:hover { border-color: var(--focus); color: var(--accent); }
 .home-tab.active { color: var(--text); border-bottom-color: var(--brand); }
 .home-main { flex: 1; padding: 1rem 0 0; }
 /* Tab strip on admin pages (e.g. the MQTT page). */
+/* The per-node action row of the Meshtastic table: the buttons sit in the
+   last cell, so they keep one gap and never wrap mid-label on a phone. */
+.mesh-row-actions {
+  display: flex;
+  gap: 0.3rem;
+  justify-content: flex-end;
+}
+/* Station-level actions (key refresh) live on their own row under the node
+   filter: a tab strip holds tabs, and a button inside it broke the strip's
+   underline and alignment. */
+.mesh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: -0.4rem 0 0.9rem;
+}
+.mesh-actions .mesh-keyrefresh-note {
+  margin: 0;
+  font-size: 0.8rem;
+}
 .page-tabs {
   display: flex;
   /* A tab strip must never widen the page: on a phone the tabs wrap onto a

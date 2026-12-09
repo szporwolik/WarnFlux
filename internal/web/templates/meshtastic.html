@@ -56,13 +56,17 @@
            data-lbl-none="{{tr .Lang "meshtastic.nodes_none_pinned"}}">
         <button type="button" class="page-tab active" role="tab" aria-selected="true" data-nodes="pinned">{{tr .Lang "meshtastic.nodes_pinned"}}</button>
         <button type="button" class="page-tab" role="tab" aria-selected="false" data-nodes="all">{{tr .Lang "meshtastic.nodes_all"}}</button>
+      </div>
+      {{if eq .Role "admin"}}
+      <div class="mesh-actions">
         <button type="button" class="btn-ghost btn-small mesh-keyrefresh" id="mesh-keyrefresh"
                 data-busy="{{tr .Lang "meshtastic.keyrefresh_busy"}}"
                 data-ok="{{tr .Lang "meshtastic.keyrefresh_ok"}}"
                 data-fail="{{tr .Lang "meshtastic.keyrefresh_fail"}}"
                 title="{{tr .Lang "meshtastic.keyrefresh_hint"}}">{{tr .Lang "meshtastic.keyrefresh"}}</button>
+        <p class="muted mesh-keyrefresh-note" id="mesh-keyrefresh-note" hidden></p>
       </div>
-      <p class="muted mesh-keyrefresh-note" id="mesh-keyrefresh-note" hidden></p>
+      {{end}}
       <div id="mesh-nodes">
         {{template "mesh_nodes" .}}
       </div>
@@ -442,9 +446,10 @@
     }
 
     // The staleness threshold mirrors the server's trace gate
-    // (meshtasticTraceStaleAfter): a node unheard this long cannot
-    // answer a probe, so its button disables itself without a request.
-    var TRACE_STALE_MS = 30 * 60 * 1000;
+    // (meshtasticTraceStaleAfter). The button stays ENABLED: the server decides
+    // whether the probe is worth the airtime and answers with a readable
+    // reason, so a quiet node never looks like a missing feature.
+    var TRACE_STALE_MS = 2 * 60 * 60 * 1000;
     function inactiveText(ms) {
       var mins = Math.floor(ms / 60000);
       if (mins < 60) { return (dialog.dataset.lblInactiveM || "inactive for %dm").replace("%d", mins); }
@@ -452,20 +457,18 @@
       if (h < 24) { return (dialog.dataset.lblInactiveH || "inactive for %dh").replace("%d", h); }
       return (dialog.dataset.lblInactiveD || "inactive for %dd").replace("%d", Math.floor(h / 24));
     }
-    function blockStale(btn) {
-      if (btn.disabled) { return; }
+    function annotateStale(btn) {
       var seen = Number(btn.getAttribute("data-seen") || 0);
       if (!seen) { return; }
       var age = Date.now() - seen;
       if (age > TRACE_STALE_MS) {
-        btn.disabled = true;
         btn.title = inactiveText(age);
       }
     }
     // Re-check open buttons periodically: the nodes fragment poll may be
     // paused (hidden tab, focused form), but staleness keeps advancing.
     window.setInterval(function () {
-      document.querySelectorAll("button.mesh-trace[data-seen]").forEach(blockStale);
+      document.querySelectorAll("button.mesh-trace[data-seen]").forEach(annotateStale);
     }, 60 * 1000);
 
     document.addEventListener("click", function (e) {
@@ -485,13 +488,7 @@
         if (btnShort && btnShort !== btnName) { s += " (" + btnShort + ")"; }
         return s;
       }
-      // Stale node: block the button in place and explain instead of
-      // firing a probe the server would refuse anyway.
-      blockStale(btn);
-      if (btn.disabled) {
-        show("⛔ " + nodeLabel(), [btn.title || inactiveText(Date.now() - Number(btn.getAttribute("data-seen") || 0))]);
-        return;
-      }
+      annotateStale(btn);
       busy = true;
       hideTraceMap();
       var LBL_WAITING = dialog.dataset.lblWaiting || "waiting for a reply";
@@ -873,10 +870,9 @@
         <td class="nowrap">{{range .Sends}}<span class="badge muted">{{tr $.Lang (printf "meshtastic.sig_%s" .)}}</span> {{end}}{{if not .Sends}}<span class="muted">—</span>{{end}}</td>
         <td class="muted nowrap"{{if .Lat}} title="{{printf "%.5f, %.5f" .Lat .Lon}}"{{end}}>{{if .DistKM}}{{printf "%.1f" .DistKM}} km · {{printf "%.0f" .BearingDeg}}° {{.Cardinal}}{{else if .Lat}}—{{else}}<span class="badge muted">{{tr $.Lang "meshmap.nopos"}}</span>{{end}}</td>
         <td class="muted nowrap">{{.LastSeen}}{{if .Stale}} <span class="badge muted">{{.Inactive}}</span>{{end}}</td>
-        <td class="nowrap">{{if .Stale}}<button type="button" class="btn-ghost btn-small mesh-trace" disabled data-seen="{{.LastSeenUnix}}"
-            title="{{.Inactive}}">{{tr $.Lang "meshtastic.trace"}}</button>{{else}}
-          {{if eq $.Role "admin"}}<button type="button" class="btn-ghost btn-small mesh-trace" data-id="{{.ID}}" data-name="{{.Name}}" data-short="{{.Short}}" data-seen="{{.LastSeenUnix}}" title="{{tr $.Lang "meshtastic.trace"}}">{{tr $.Lang "meshtastic.trace"}}</button>{{end}}{{end}}
-          {{if eq $.Role "admin"}}<button type="button" class="btn-ghost btn-small mesh-msg" data-id="{{.ID}}" title="{{tr $.Lang "meshtastic.click_to_send"}}">{{tr $.Lang "meshtastic.msg"}}</button>{{end}}</td>
+        <td class="nowrap mesh-row-actions">{{if eq $.Role "admin"}}
+          <button type="button" class="btn-ghost btn-small mesh-trace" data-id="{{.ID}}" data-name="{{.Name}}" data-short="{{.Short}}" data-seen="{{.LastSeenUnix}}" title="{{tr $.Lang "meshtastic.trace"}}">{{tr $.Lang "meshtastic.trace"}}</button>
+          <button type="button" class="btn-ghost btn-small mesh-msg" data-id="{{.ID}}" title="{{tr $.Lang "meshtastic.msg_hint"}}">{{tr $.Lang "meshtastic.msg"}}</button>{{end}}</td>
       </tr>
       {{end}}
     </tbody>

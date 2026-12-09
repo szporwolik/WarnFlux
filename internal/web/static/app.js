@@ -4304,10 +4304,12 @@
       ? e.target.closest("tr.click-send[data-key]")
       : null;
     if (!row) { return; }
-    // The key cell's copy button lives inside a clickable row: copying
-    // must not prefill the send form. The APRS Trace button opens its
-    // own dialog instead of preflilling either.
-    if (e.target.closest("button.key-copy, .mc-chip[data-key], button.aprs-trace")) { return; }
+    // A row is clickable, but its own action buttons are not the row: copying
+    // an id, opening a route probe (APRS or Meshtastic) or jumping to the send
+    // form must never ALSO prefill that form — that used to switch the panel
+    // away from the table the operator was working in, which read as "the trace
+    // button does not work".
+    if (e.target.closest("button.key-copy, .mc-chip[data-key], button.aprs-trace, button.mesh-trace, button.mesh-msg")) { return; }
 
     var aprs = document.querySelector("form.aprs-send");
     if (aprs) {

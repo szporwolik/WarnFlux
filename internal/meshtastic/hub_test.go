@@ -580,11 +580,13 @@ func TestHubPreconnectedTransport(t *testing.T) {
 	defer stopRun()
 	go func() { _ = hub.Run(runCtx) }()
 
-	// The old code called Connect again and hung forever — this wait
-	// bounds the regression to a hard failure.
-	deadline := time.Now().Add(5 * time.Second)
+	// The old code called Connect again and hung forever — this wait bounds the
+	// regression to a hard failure. Wait for the handshake's own result, not for
+	// the connection flag: the flag flips before MyNodeInfo lands, and a loaded
+	// runner then reads an empty Self.
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if hub.Connected() {
+		if snap := hub.Snapshot(); hub.Connected() && snap.Self.ID != "" && len(snap.Nodes) >= 2 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)

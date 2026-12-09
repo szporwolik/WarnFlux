@@ -560,9 +560,12 @@ func (s *Server) fillMeshtasticNodes(r *http.Request, v *meshtasticView) {
 	}
 }
 
-// meshtasticTraceStaleAfter is the inactivity threshold beyond which a
-// node is marked stale and its traceroute button is disabled.
-const meshtasticTraceStaleAfter = 30 * time.Minute
+// meshtasticTraceStaleAfter is the inactivity threshold beyond which a probe
+// is refused outright: a node silent for hours cannot answer, and every probe
+// burns airtime on a shared channel. It is deliberately generous — a station
+// that only emits telemetry every 30 minutes is still perfectly traceable, and
+// refusing it at the reach of the node TTL looked like a broken button.
+const meshtasticTraceStaleAfter = 2 * time.Hour
 
 // meshInactiveText renders how long a node stayed unheard, as a full
 // sentence ("nieaktywny od 4 dni") for badges, tooltips and the
@@ -660,6 +663,10 @@ func (s *Server) handlePartialMeshtastic(w http.ResponseWriter, r *http.Request)
 		AppTitle: s.cfg.Title,
 		Header1:  s.displayHeader1(),
 		CSRF:     sess.csrf,
+		// The polled fragments carry the per-node actions, and those are
+		// rendered for admins only: without the role every poll (10 s) would
+		// wipe the Trasa/Wiadomość buttons off the table it just replaced.
+		Role: sess.role,
 	}
 	if r.URL.Query().Get("tab") == "messages" {
 		v.Dir = "all"

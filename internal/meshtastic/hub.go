@@ -3724,12 +3724,16 @@ func (h *Hub) recoverFromKeyRefusal(ps *pendingSend) {
 // the device default (3) so the probe survives long relay chains.
 const tracerouteHopLimit = 7
 
-// tracerouteProbeGap spaces the probe re-sends (one every gap while
-// nothing comes back) and tracerouteExtraProbes is how many re-sends
-// follow the first probe: silence is loss, not a dead route, and a
+// tracerouteProbeGap spaces the probe re-sends and tracerouteExtraProbes is how
+// many re-sends follow the first probe: silence is loss, not a dead route, and a
 // busy mesh drops a lot of single probes.
+//
+// The gap is the firmware's own limit, not a tuning knob: PhoneAPI refuses a
+// second TRACEROUTE_APP from the same client within 30 seconds, so a re-send
+// every 12 s was silently dropped and the panel waited out the whole window for
+// a frame that never left the radio (WF-R7-TRACE).
 const (
-	tracerouteProbeGap    = 12 * time.Second
+	tracerouteProbeGap    = 30 * time.Second
 	tracerouteExtraProbes = 2
 )
 
@@ -3847,8 +3851,19 @@ func (h *Hub) Traceroute(ctx context.Context, addr string, timeout time.Duration
 			h.dropPending(p)
 			return fmt.Errorf("meshtastic: traceroute send failed: %w", err)
 		}
-		probes = append(probes, p)
+		// The frame is on the air: the panel can already show it, and the wait
+		// for the modem's verdict below must not delay that.
 		h.traceSent(uint32(dest))
+		// The modem answers every probe with a queueStatus: a refusal (the
+		// firmware rate-limits traceroute to one per 30 s) must not look like
+		// "the destination stayed silent" after a whole timeout window.
+		if reason := h.probeRefusal(p, probeVerdictWait); reason != "" {
+			h.dropPending(p)
+			// Refused, not lost: re-sending the same frame inside the retry
+			// window only burns airtime (and the device drops it anyway).
+			return fmt.Errorf("%w: %s", errProbeRefused, reason)
+		}
+		probes = append(probes, p)
 		if h.logger != nil {
 			h.logger.Info("meshtastic: traceroute probe sent", "to", idStr, "timeout", timeout)
 		}
@@ -3859,7 +3874,7 @@ func (h *Hub) Traceroute(ctx context.Context, addr string, timeout time.Duration
 	// reconnects within seconds. Retry briefly instead of failing the
 	// probe on a stale transport.
 	sendErr := send()
-	for i := 0; sendErr != nil && i < 3 && ctx.Err() == nil; i++ {
+	for i := 0; sendErr != nil && !errors.Is(sendErr, errProbeRefused) && i < 3 && ctx.Err() == nil; i++ {
 		if h.logger != nil {
 			h.logger.Warn("meshtastic: traceroute send failed, retrying", "to", idStr, "error", sendErr)
 		}
@@ -4074,14 +4089,22 @@ func (h *Hub) routeResult(rep routeReply) TracerouteResult {
 		res.Hops = append(res.Hops, hop)
 	}
 	// The answering node closes the route (mirrors ParseRoute's
-	// sender → intermediates → receiver shape) — resolve its name too.
+	// sender → intermediates → receiver shape) — resolve its name too, and
+	// give it the SNR of the LAST link: the protocol reports one measurement
+	// per hop, and a direct neighbour answers with an empty route plus a single
+	// value, which used to leave its hop without any signal reading.
 	last := fmt.Sprintf("%08x", rep.from)
 	if len(res.Hops) == 0 || res.Hops[len(res.Hops)-1].ID != last {
 		hop := TracerouteHop{ID: last}
 		if n := h.nodes[last]; n != nil && n.Name != "" {
 			hop.Name = n.Name
 		}
+		if i := len(route); i < len(snrs) {
+			hop.SNR = float32(snrs[i]) / 4
+		}
 		res.Hops = append(res.Hops, hop)
+	} else if i := len(res.Hops) - 1; i < len(snrs) && res.Hops[i].SNR == 0 {
+		res.Hops[i].SNR = float32(snrs[i]) / 4
 	}
 	h.mu.Unlock()
 	return res
@@ -4247,6 +4270,42 @@ func (h *Hub) resend(ps *pendingSend) retryOutcome {
 	ps.retries++
 	h.sendMu.Unlock()
 	return retrySent
+}
+
+// errProbeRefused marks a probe the device itself rejected: a re-send inside
+// the retry window cannot help, so the traceroute reports it at once.
+var errProbeRefused = errors.New("meshtastic: the radio refused the probe")
+
+// probeVerdictWait bounds the wait for the modem's answer to one probe frame:
+// the device replies to a client send almost immediately, so a longer window
+// would only delay an honest "no reply".
+const probeVerdictWait = 3 * time.Second
+
+// probeRefusal reports the device's refusal reason for a frame it did not
+// accept, waiting up to wait for the queueStatus to arrive. Empty means the
+// device took the frame (or said nothing, which the caller treats as sent).
+func (h *Hub) probeRefusal(ps *pendingSend, wait time.Duration) string {
+	deadline := time.Now().Add(wait)
+	for {
+		h.sendMu.Lock()
+		status, reason := ps.status, ps.failReason
+		h.sendMu.Unlock()
+		// Any verdict ends the wait: the device answers a client send within
+		// milliseconds, and TxSent means it took the frame.
+		if status != "" {
+			if status != TxFailed {
+				return ""
+			}
+			if reason == "" {
+				reason = "rejected"
+			}
+			return reason
+		}
+		if !time.Now().Before(deadline) {
+			return ""
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // dropPending removes a never-transmitted send from the queues.

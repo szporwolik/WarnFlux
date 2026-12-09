@@ -1059,6 +1059,9 @@ type Hub struct {
 	sendGate  chan struct{}
 	pending   map[uint32]*pendingSend // by device-assigned packet id
 	echoQueue []*pendingSend          // sent but the echo (id) not seen yet
+	// radioCfg is the device configuration snapshot the panel shows and the
+	// station profile is applied against (see radioconfig.go).
+	radioCfg *radioStore
 	// channelEnabled marks the device channels that are actually configured
 	// (role PRIMARY or SECONDARY): a NodeInfo refresh asks one channel at a
 	// time, and a disabled slot has no one listening on it.
@@ -1677,6 +1680,21 @@ func (h *Hub) runSession(ctx context.Context) error {
 		h.mu.Unlock()
 	}
 	h.populateFromState(conn.State())
+	h.storeRadioState(conn.State())
+	// The firmware streams every section it changes to the connected clients:
+	// that push is how the panel confirms a write without reconnecting.
+	conn.Handle(&pb.Config{}, func(msg proto.Message) error {
+		h.storeRadioUpdate(msg)
+		return nil
+	})
+	conn.Handle(&pb.ModuleConfig{}, func(msg proto.Message) error {
+		h.storeRadioUpdate(msg)
+		return nil
+	})
+	conn.Handle(&pb.Channel{}, func(msg proto.Message) error {
+		h.storeRadioUpdate(msg)
+		return nil
+	})
 	// The pin pass runs right after the handshake (now that our own node
 	// number is known and the device has stated which favorites it still
 	// carries) and then on its own cadence. It is FORCED here: a session is

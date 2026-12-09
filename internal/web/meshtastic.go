@@ -128,6 +128,10 @@ type meshtasticView struct {
 	CSRF     string
 	Username string
 	Role     string
+	// Radio is the device configuration the panel shows (admin only): the
+	// values that decide how far the station is heard and how often it
+	// announces itself.
+	Radio mesh.RadioConfig
 
 	NavDashboard     bool
 	NavUsers         bool
@@ -222,6 +226,9 @@ func (s *Server) handleMeshtasticPage(w http.ResponseWriter, r *http.Request) {
 		Dir:           "all",
 		OfflineMode:   s.OfflineMode(),
 		ForceTiles:    s.forceTiles.Load(),
+	}
+	if s.meshtastic != nil && s.meshtastic.Enabled() {
+		v.Radio = s.meshtastic.RadioConfig()
 	}
 	if tab := r.URL.Query().Get("tab"); tab == "msgs" {
 		v.Tab = "msgs"

@@ -70,6 +70,38 @@
       <div id="mesh-nodes">
         {{template "mesh_nodes" .}}
       </div>
+      {{if eq .Role "admin"}}
+      <h2><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-gear"></use></svg>{{tr .Lang "meshtastic.radio_title"}}</h2>
+      <p class="muted mesh-radio-hint">{{tr .Lang "meshtastic.radio_hint"}}</p>
+      {{if .Radio.ReadAt.IsZero}}
+      <p class="home-none">{{tr .Lang "meshtastic.radio_none"}}</p>
+      {{else}}
+      <div class="msgs-table-wrap">
+        <table class="msgs-table mesh-radio">
+          <tbody>
+            <tr><th>{{tr .Lang "meshtastic.radio_role"}}</th><td>{{if .Radio.Role}}{{.Radio.Role}}{{else}}—{{end}}{{if .Radio.RebroadcastMode}} · {{.Radio.RebroadcastMode}}{{end}}</td>
+                <th>{{tr .Lang "meshtastic.radio_hops"}}</th><td>{{.Radio.HopLimit}}{{if .Radio.TxPower}} · {{.Radio.TxPower}} dBm{{end}}</td></tr>
+            <tr><th>{{tr .Lang "meshtastic.radio_lora"}}</th><td>{{if .Radio.ModemPreset}}{{.Radio.ModemPreset}}{{else}}—{{end}}{{if .Radio.Region}} · {{.Radio.Region}}{{end}}{{if .Radio.RxBoostedGain}} · RX boost{{end}}</td>
+                <th>{{tr .Lang "meshtastic.radio_nodeinfo"}}</th><td>{{.Radio.NodeInfoBroadcast}} s</td></tr>
+            <tr><th>{{tr .Lang "meshtastic.radio_position"}}</th><td>{{.Radio.PositionInterval}} s{{if .Radio.FixedPosition}} · {{tr .Lang "meshtastic.radio_fixed"}}{{end}}</td>
+                <th>{{tr .Lang "meshtastic.radio_telemetry"}}</th><td>{{if .Radio.TelemetryEnabled}}{{.Radio.TelemetryInterval}} s{{else}}{{tr .Lang "meshtastic.radio_off"}}{{end}}</td></tr>
+            <tr><th>{{tr .Lang "meshtastic.radio_neighbor"}}</th><td>{{if .Radio.NeighborEnabled}}{{.Radio.NeighborInterval}} s{{if .Radio.NeighborOverLoRa}} · LoRa{{end}}{{else}}{{tr .Lang "meshtastic.radio_off"}}{{end}}</td>
+                <th>{{tr .Lang "meshtastic.radio_storeforward"}}</th><td>{{if .Radio.StoreForward}}{{tr .Lang "meshtastic.radio_on"}}{{if .Radio.StoreForwardSrv}} · {{tr .Lang "meshtastic.radio_server"}}{{end}}{{if .Radio.StoreForwardHB}} · heartbeat{{end}}{{else}}{{tr .Lang "meshtastic.radio_off"}}{{end}}</td></tr>
+            <tr><th>{{tr .Lang "meshtastic.radio_timezone"}}</th><td colspan="3">{{if .Radio.Timezone}}{{.Radio.Timezone}}{{else}}—{{end}}</td></tr>
+            <tr><th>{{tr .Lang "meshtastic.radio_channels"}}</th><td colspan="3">{{range .Radio.Channels}}<span class="badge muted">{{.Role}}{{if .Name}} {{.Name}}{{end}} · pos {{.Precision}}</span> {{else}}—{{end}}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      {{end}}
+      <div class="mesh-actions">
+        <button type="button" class="btn-ghost btn-small" id="mesh-radio-profile"
+                data-busy="{{tr .Lang "meshtastic.radio_profile_busy"}}"
+                data-ok="{{tr .Lang "meshtastic.radio_profile_ok"}}"
+                data-fail="{{tr .Lang "meshtastic.radio_profile_fail"}}"
+                title="{{tr .Lang "meshtastic.radio_profile_hint"}}">{{tr .Lang "meshtastic.radio_profile"}}</button>
+        <p class="muted" id="mesh-radio-note" hidden></p>
+      </div>
+      {{end}}
       <dialog class="modal" id="mesh-trace-dialog" aria-labelledby="mesh-trace-title"
               data-lbl-tracing="{{tr .Lang "meshtastic.trace_tracing"}}"
               data-lbl-waiting="{{tr .Lang "meshtastic.trace_waiting"}}"
@@ -212,6 +244,44 @@
       }).catch(function (e) {
         note.textContent = (btn.dataset.fail || "failed") + ": " + (e && e.message ? e.message : e);
       }).then(function () {
+        btn.disabled = false;
+      });
+    });
+  })();
+
+  // Station profile: writes the radio's own intervals through the hub's session
+  // (the panel never has to be stopped for it) and reloads so the card shows
+  // what the device reports back.
+  (function () {
+    var btn = document.getElementById("mesh-radio-profile");
+    var note = document.getElementById("mesh-radio-note");
+    if (!btn || !note) { return; }
+    btn.addEventListener("click", function () {
+      var csrfEl = document.querySelector('form input[name="csrf"]');
+      btn.disabled = true;
+      note.hidden = false;
+      note.textContent = btn.dataset.busy || "applying the profile…";
+      fetch("/api/meshtastic/radio", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        credentials: "same-origin",
+        body: "csrf=" + encodeURIComponent(csrfEl ? csrfEl.value : "")
+      }).then(function (r) {
+        if (r.status === 401) { window.location.href = "/login"; return null; }
+        if (!r.ok) { return r.text().then(function (t) { throw new Error(t || r.status); }); }
+        return r.json();
+      }).then(function (d) {
+        if (!d) { return; }
+        var changed = (d.changed || []).length;
+        note.textContent = (btn.dataset.ok || "profile applied") + " (" + changed + ")";
+        if (d.failed && d.failed.length) {
+          note.textContent += " — " + (btn.dataset.fail || "failed") + ": " + d.failed.join("; ");
+          btn.disabled = false;
+          return;
+        }
+        window.setTimeout(function () { window.location.reload(); }, 1200);
+      }).catch(function (e) {
+        note.textContent = (btn.dataset.fail || "failed") + ": " + (e && e.message ? e.message : e);
         btn.disabled = false;
       });
     });

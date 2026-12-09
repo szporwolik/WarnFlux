@@ -2175,8 +2175,12 @@ func TestComposeFlow(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/compose?msg=expired" {
 		t.Fatalf("POST /compose/expire = %d %q, want expired flash", resp.StatusCode, resp.Header.Get("Location"))
 	}
-	exp := env.pub.expiredSnapshot()
-	if len(exp) != 1 || exp[0] != h.EventKey {
+	retired := func() []string { return env.pub.expiredSnapshot() }
+	deadline := time.Now().Add(3 * time.Second)
+	for len(retired()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if exp := retired(); len(exp) != 1 || exp[0] != h.EventKey {
 		t.Errorf("expire did not target the event key: %v", exp)
 	}
 	if ev := drainIngress(env); ev == nil || ev.Hazard == nil || ev.Hazard.Type != dispatch.TransitionExpired {

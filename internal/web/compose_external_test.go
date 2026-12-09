@@ -69,7 +69,15 @@ func TestExternalExpire(t *testing.T) {
 	if err != nil || st.Event.Status != core.StatusCancelled {
 		t.Fatalf("stored status = %q, %v; want cancelled", st.Event.Status, err)
 	}
-	if !slices.Contains(env.pub.expiredSnapshot(), ev.Key()) {
+	// The broker tombstone is best effort and runs in its own goroutine (a slow
+	// broker must never hold the operator's request): wait for the effect, not
+	// for the handler that scheduled it.
+	tombstone := func() bool { return slices.Contains(env.pub.expiredSnapshot(), ev.Key()) }
+	deadline := time.Now().Add(3 * time.Second)
+	for !tombstone() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !tombstone() {
 		t.Fatalf("broker tombstone missing for %s: %v", ev.Key(), env.pub.expiredSnapshot())
 	}
 	select {

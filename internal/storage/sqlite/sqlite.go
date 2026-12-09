@@ -1343,9 +1343,13 @@ type Store struct {
 	msgByKey map[string]string
 	msgSeqIn map[string]int
 	msgQueue []core.MessageIDAssignment
-	msgWake  chan struct{}
-	msgStop  chan struct{}
-	msgWG    sync.WaitGroup
+	// msgWriteMu serialises the batches themselves: a caller that has to judge
+	// the rows ON DISK (the prune) must not read an empty queue as "everything
+	// is written" while the writer is still inserting the batch it took.
+	msgWriteMu sync.Mutex
+	msgWake    chan struct{}
+	msgStop    chan struct{}
+	msgWG      sync.WaitGroup
 }
 
 // Option customizes a Store during Open.

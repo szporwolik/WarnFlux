@@ -264,9 +264,10 @@ func (s *Store) flushMessageIDs() error {
 		s.msgMu.Unlock()
 		// A batch may still be in flight: wait it out, so a caller that judges
 		// the rows on disk (PruneMessageIDs) never looks at a table the writer
-		// has not finished filling.
+		// has not finished filling. The section is intentionally empty — the
+		// lock and unlock are the whole point.
 		s.msgWriteMu.Lock()
-		s.msgWriteMu.Unlock()
+		defer s.msgWriteMu.Unlock()
 		return nil
 	}
 	batch := s.msgQueue

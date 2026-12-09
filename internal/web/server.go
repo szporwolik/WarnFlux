@@ -538,6 +538,8 @@ func (s *Server) routes(static http.Handler) {
 	s.mux.Handle("POST /api/meshtastic/traceroute", s.requireAdmin(s.handleMeshtasticTraceroute))
 	s.mux.Handle("GET /api/meshtastic/traceroute/status", s.requireAdmin(s.handleMeshtasticTracerouteStatus))
 	s.mux.Handle("POST /api/meshtastic/nodeinfo", s.requireAdmin(s.handleMeshtasticNodeInfoRefresh))
+	s.mux.Handle("GET /api/meshtastic/radio", s.requireAdmin(s.handleMeshtasticRadio))
+	s.mux.Handle("POST /api/meshtastic/radio", s.requireAdmin(s.handleMeshtasticRadioProfile))
 	s.mux.Handle("GET /api/mqtt/browse", s.requireAdmin(s.handleMQTTBrowse))
 	s.mux.Handle("GET /notifications", s.requireAdmin(s.handleNotificationsPage))
 	s.mux.Handle("GET /partials/notifications", s.requireAdminPartial(s.handlePartialNotifications))

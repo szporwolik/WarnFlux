@@ -8,6 +8,7 @@ package openmeteo
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -340,7 +341,14 @@ func (s *Source) pollOnce(ctx context.Context, emit plugin.Emitter, reporter plu
 		} else {
 			succeeded++
 			if err := emit.EmitInformation(ctx, message); err != nil {
-				slog.Warn("weather publish failed", "location", loc.ID, "error", err)
+				// A paused information capability is one event, reported once
+				// by the output worker: warning per location and per poll would
+				// bury the log without adding anything.
+				if errors.Is(err, plugin.ErrInformationDisabled) {
+					slog.Debug("weather publish skipped: information capability paused", "location", loc.ID)
+				} else {
+					slog.Warn("weather publish failed", "location", loc.ID, "error", err)
+				}
 			} else {
 				// One line per location would drown the log: the poll
 				// summary below carries the tally instead.

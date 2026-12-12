@@ -242,7 +242,11 @@ func (s *Source) pollOnce(ctx context.Context, emit plugin.Emitter) error {
 			continue
 		}
 		if err := emit.EmitInformation(ctx, message); err != nil {
-			slog.Warn("weather publish failed", "station", id, "error", err)
+			if errors.Is(err, plugin.ErrInformationDisabled) {
+				slog.Debug("weather publish skipped: information capability paused", "station", id)
+			} else {
+				slog.Warn("weather publish failed", "station", id, "error", err)
+			}
 			if firstErr == nil {
 				firstErr = err
 			}

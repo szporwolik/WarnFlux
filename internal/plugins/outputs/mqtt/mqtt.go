@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -860,6 +861,11 @@ func (o *Output) PublishStatus(ctx context.Context, status plugin.Status) error 
 // instances of the same plugin with the same location. All segments are
 // validated safe slugs, so the topic can never collide with MQTT
 // wildcards or the hazard /events and /status topics.
+// errBrokerNotConnected marks an information snapshot that was skipped because
+// the broker connection is down: latest-state data is republished by the next
+// poll, so this is a skip, not a loss.
+var errBrokerNotConnected = errors.New("mqtt: broker not connected")
+
 func (o *Output) informationTopic(message core.InformationMessage) string {
 	return o.cfg.TopicPrefix + "/info/" + message.Source + "/" + message.ProducerID + "/" + message.Key + "/" + message.Kind
 }
@@ -877,8 +883,17 @@ func (o *Output) PublishInformation(ctx context.Context, message core.Informatio
 	if err := message.Validate(); err != nil {
 		return fmt.Errorf("invalid information message: %w", err)
 	}
-	if err := o.ensureConnected(ctx); err != nil {
-		return fmt.Errorf("connect: %w", err)
+	// Information snapshots are latest-state: the producer republishes the same
+	// document on its next poll, so waiting for a broker that is not there buys
+	// nothing and costs the whole per-call budget. Waiting for the connection
+	// also sat exactly on that budget (a 10 s connect against a 10 s callback
+	// timeout), which the worker reported as a contract violation and answered
+	// by switching the capability off. Skip it instead: the next poll publishes.
+	o.mu.Lock()
+	open := o.client.IsConnectionOpen()
+	o.mu.Unlock()
+	if !open {
+		return fmt.Errorf("%w: broker connection is down, the next poll republishes", errBrokerNotConnected)
 	}
 	topic := o.informationTopic(message)
 	// Paho accepts string/[]byte/bytes.Buffer payloads only; convert the
@@ -889,6 +904,7 @@ func (o *Output) PublishInformation(ctx context.Context, message core.Informatio
 		return ctx.Err()
 	case <-token.Done():
 	}
+
 	if err := token.Error(); err != nil {
 		return fmt.Errorf("publish to %s: %w", topic, err)
 	}

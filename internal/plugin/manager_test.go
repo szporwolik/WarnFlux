@@ -1293,12 +1293,12 @@ func TestManagerEmitInformationTimeoutDisables(t *testing.T) {
 		t.Fatalf("emitInformation: %v", err)
 	}
 	waitFor(t, 2*time.Second, func() bool { return out.infoCount() == 1 })
-	// Give the worker time to hit the timeout and disable the capability.
+	// Give the worker time to hit the timeout and pause the capability.
 	waitFor(t, 2*time.Second, func() bool {
 		w := m.infoOuts[0]
 		w.mu <- struct{}{}
 		defer func() { <-w.mu }()
-		return w.infoDisabled
+		return w.infoGate.disabled
 	})
 	// A later message is rejected — no second stuck goroutine is spawned.
 	if err := m.emitInformation(context.Background(), "weather-home", infoMessage("home")); err == nil {
@@ -1396,12 +1396,12 @@ func TestInfoTimeoutDoesNotBlockHazardDelivery(t *testing.T) {
 	}
 	// The hung information callback has started...
 	waitFor(t, 2*time.Second, func() bool { return out.infoCount() == 1 })
-	// ...and the timeout has permanently disabled the capability.
+	// ...and the timeout has paused the capability (one abandoned call only).
 	waitFor(t, 2*time.Second, func() bool {
 		w := m.infoOuts[0]
 		w.mu <- struct{}{}
 		defer func() { <-w.mu }()
-		return w.infoDisabled
+		return w.infoGate.disabled
 	})
 
 	// A durable hazard change is delivered and acknowledged while the

@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
@@ -63,20 +64,23 @@ type outputWorker struct {
 	// on every poll tick.
 	nextProbeAt time.Time
 
-	// statusDisabled is set permanently once the plugin's status callback
-	// violates its timeout. The heartbeat is auxiliary, so it is disabled
-	// for the lifetime of this worker instead of being allowed to block
-	// hazard delivery. At most ONE abandoned status goroutine can exist
-	// per output because no new one is ever started afterwards.
-	statusDisabled bool
+	// statusGate/infoGate track a callback that violated its timeout. The
+	// heartbeat is auxiliary, so it is switched off at once instead of being
+	// allowed to block hazard delivery — but NOT for the lifetime of the
+	// process: the gate re-opens as soon as the abandoned call returns, and a
+	// hard cap re-opens it anyway (a callback that never returns must not kill
+	// the feed for good; that is what kept the station "degraded" for days
+	// after one network blip).
+	statusGate capabilityGate
 
 	// Information state (only when the plugin implements
 	// InformationPublisher): a bounded latest-value queue coalesced by
 	// source+producer+key+kind, owned exclusively by this worker so every
 	// callback into the plugin has exactly one runtime owner.
-	infoPending  map[string]core.InformationMessage
-	infoNotify   chan struct{}
-	infoDisabled bool // permanently true after a contract-violating callback
+	infoPending map[string]core.InformationMessage
+	infoNotify  chan struct{}
+	infoGate    capabilityGate
+	infoErrLog  logThrottle
 
 	// pendingCache mirrors the last persisted unresolved-deletion set of
 	// a PendingDeleteTracker plugin (serial worker: no extra locking).
@@ -105,6 +109,77 @@ func newOutputWorker(cfg config.Output, p OutputPlugin, store storage.EventStore
 	return w
 }
 
+// logThrottle admits one log line per window, so a repeating failure is one
+// event in the log rather than one line per message.
+type logThrottle struct {
+	window time.Duration
+	last   time.Time
+}
+
+const defaultLogThrottle = time.Minute
+
+// allow reports whether a line may be written now.
+func (t *logThrottle) allow(now time.Time) bool {
+	w := t.window
+	if w <= 0 {
+		w = defaultLogThrottle
+	}
+	if !t.last.IsZero() && now.Sub(t.last) < w {
+		return false
+	}
+	t.last = now
+	return true
+}
+
+// capabilityGateState bounds how long one auxiliary capability (the heartbeat,
+// the information stream) stays switched off after a callback violated its
+// timeout. It is a PAUSE, not a death sentence: the gate re-opens when the
+// abandoned call returns, and a hard cap re-opens it even if it never does.
+//
+// The permanent switch-off this replaces looked safer than it was: one network
+// blip on 2026-12-09 left the station publishing no weather or air-quality
+// snapshots for three days, logging a warning on every poll, because nothing
+// could ever turn the capability back on.
+type capabilityGate struct {
+	// disabled is true while the capability is paused.
+	disabled bool
+	// since is when the pause started (the hard cap is measured from here).
+	since time.Time
+	// returned is closed by the abandoned call; nil when nothing is in flight.
+	returned <-chan struct{}
+}
+
+// capabilityGateCap is how long a paused capability stays off when the
+// abandoned call never comes back. Long enough that a healthy plugin's return
+// always wins, short enough that a wedged one cannot kill the feed for a day.
+const capabilityGateCap = 15 * time.Minute
+
+// blocked reports whether the capability is paused right now, re-opening the
+// gate when the abandoned call is back or the cap has passed. Callers hold the
+// worker's state lock.
+func (g *capabilityGate) blocked(now time.Time) bool {
+	if !g.disabled {
+		return false
+	}
+	if g.returned == nil || now.Sub(g.since) >= capabilityGateCap {
+		g.disabled, g.returned = false, nil
+		return false
+	}
+	select {
+	case <-g.returned:
+		g.disabled, g.returned = false, nil
+		return false
+	default:
+		return true
+	}
+}
+
+// close pauses the capability, remembering the abandoned call so the pause can
+// lift the moment it returns.
+func (g *capabilityGate) close(returned <-chan struct{}, now time.Time) {
+	g.disabled, g.since, g.returned = true, now, returned
+}
+
 // infoCapable reports whether this worker owns an information queue.
 func (w *outputWorker) infoCapable() bool {
 	return w.infoNotify != nil
@@ -121,9 +196,9 @@ func (w *outputWorker) enqueueInfo(message core.InformationMessage) error {
 	message = message.Clone()
 	key := infoKey(message)
 	w.mu <- struct{}{}
-	if w.infoDisabled {
+	if w.infoGate.blocked(time.Now()) {
 		<-w.mu
-		return fmt.Errorf("information capability of output %q is disabled (callback violated its timeout)", w.id)
+		return fmt.Errorf("%w: output %q", ErrInformationDisabled, w.id)
 	}
 	if _, exists := w.infoPending[key]; !exists && len(w.infoPending) >= maxInfoPending {
 		<-w.mu
@@ -242,7 +317,7 @@ func (w *outputWorker) run(ctx context.Context) {
 // are logged only: they never touch hazard failure accounting.
 func (w *outputWorker) deliverPendingInfo(ctx context.Context) {
 	w.mu <- struct{}{}
-	if w.infoDisabled {
+	if w.infoGate.blocked(time.Now()) {
 		<-w.mu
 		return
 	}
@@ -265,7 +340,11 @@ func (w *outputWorker) deliverPendingInfo(ctx context.Context) {
 
 	callCtx, cancel := context.WithTimeout(ctx, w.timeout)
 	result := make(chan error, 1)
+	// returned is closed by the abandoned call when (if ever) it comes back:
+	// that is what re-opens the gate.
+	returned := make(chan struct{})
 	go func() {
+		defer close(returned)
 		result <- invokeInformation(pub, callCtx, message)
 	}()
 
@@ -273,10 +352,19 @@ func (w *outputWorker) deliverPendingInfo(ctx context.Context) {
 	case err := <-result:
 		cancel()
 		if err != nil {
-			w.logger.Warn("information publish failed",
-				"output_id", w.id,
-				"source", message.Source, "producer_id", message.ProducerID,
-				"key", message.Key, "kind", message.Kind, "error", err)
+			// A broker outage fails every snapshot of every station: the FIRST
+			// failure is news, the next hundred are the same outage. Warn once a
+			// minute, debug in between, so a degraded broker no longer buries
+			// the log (and the operator's "is anything wrong?" question).
+			if w.infoErrLog.allow(time.Now()) {
+				w.logger.Warn("information publish failed",
+					"output_id", w.id,
+					"source", message.Source, "producer_id", message.ProducerID,
+					"key", message.Key, "kind", message.Kind, "error", err)
+			} else {
+				w.logger.Debug("information publish failed (repeat)",
+					"output_id", w.id, "key", message.Key, "error", err)
+			}
 		}
 	case <-callCtx.Done():
 		// Context-contract violation: cancel, disable information
@@ -289,10 +377,14 @@ func (w *outputWorker) deliverPendingInfo(ctx context.Context) {
 		// is started after the disable.
 		cancel()
 		w.mu <- struct{}{}
-		w.infoDisabled = true
+		alreadyBlocked := w.infoGate.blocked(time.Now())
+		w.infoGate.close(returned, time.Now())
 		<-w.mu
-		w.logger.Warn("information publish violated its timeout; information capability disabled for this output",
-			"output_id", w.id, "timeout", w.timeout)
+		if !alreadyBlocked {
+			w.logger.Warn("information publish violated its timeout; information capability paused for this output",
+				"output_id", w.id, "timeout", w.timeout,
+				"retry_when", "the abandoned call returns, or after the hard cap")
+		}
 		return
 	}
 
@@ -554,7 +646,9 @@ func (w *outputWorker) publishStatus(ctx context.Context, publisher StatusPublis
 	// snapshot degraded, never hang hazard delivery.
 	status := w.health(callCtx)
 	result := make(chan error, 1)
+	returned := make(chan struct{})
 	go func() {
+		defer close(returned)
 		result <- invokeStatus(publisher, callCtx, status)
 	}()
 	select {
@@ -565,13 +659,13 @@ func (w *outputWorker) publishStatus(ctx context.Context, publisher StatusPublis
 				"plugin_id", w.id, "plugin_type", w.kind, "error", err)
 		}
 	case <-callCtx.Done():
-		// The callback violated its context contract. Disable status
-		// publishing for this output instance and move on: hazard event
-		// delivery must never be blocked by a broken heartbeat. The
-		// abandoned goroutine is bounded — no further status call is ever
-		// started for this worker.
-		w.disableStatus()
-		w.logger.Error("output plugin status publish violated its timeout; status publishing disabled for this output",
+		// The callback violated its context contract. Pause status publishing
+		// and move on: hazard event delivery must never be blocked by a broken
+		// heartbeat. The pause lifts when the abandoned call returns (or at the
+		// hard cap), so one slow broker moment cannot silence the heartbeat for
+		// the rest of the process's life.
+		w.pauseStatus(returned)
+		w.logger.Error("output plugin status publish violated its timeout; status publishing paused for this output",
 			"plugin_id", w.id, "plugin_type", w.kind, "timeout", w.timeout)
 	}
 }
@@ -633,15 +727,19 @@ func (w *outputWorker) setSuspended(v bool) {
 	<-w.mu
 }
 
+// statusEnabled reports whether the heartbeat may run, re-opening the gate once
+// the abandoned call is back (or at the hard cap).
 func (w *outputWorker) statusEnabled() bool {
 	w.mu <- struct{}{}
-	defer func() { <-w.mu }()
-	return !w.statusDisabled
+	ok := !w.statusGate.blocked(time.Now())
+	<-w.mu
+	return ok
 }
 
-func (w *outputWorker) disableStatus() {
+// pauseStatus closes the status gate until the abandoned call returns.
+func (w *outputWorker) pauseStatus(returned <-chan struct{}) {
 	w.mu <- struct{}{}
-	w.statusDisabled = true
+	w.statusGate.close(returned, time.Now())
 	<-w.mu
 }
 
@@ -685,3 +783,10 @@ func invokeStatus(p StatusPublisher, ctx context.Context, status Status) (err er
 	}()
 	return p.PublishStatus(ctx, status)
 }
+
+// ErrInformationDisabled is what an output returns while its information
+// capability is paused after a callback violated its timeout. It is wrapped by
+// the worker's own error, so a producer can tell "the broker is down right now"
+// apart from "this output does not carry information at all" and can log it
+// once instead of on every poll.
+var ErrInformationDisabled = errors.New("information capability paused after a timeout violation")

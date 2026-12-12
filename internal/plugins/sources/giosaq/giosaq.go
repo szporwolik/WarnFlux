@@ -15,6 +15,7 @@ package giosaq
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -447,7 +448,11 @@ func (s *Source) pollStations(ctx context.Context, emit plugin.Emitter) error {
 			continue
 		}
 		if err := emit.EmitInformation(ctx, msg); err != nil && ctx.Err() == nil {
-			slog.Warn("giosaq station snapshot emit failed", "station", ref.Name, "error", err)
+			if errors.Is(err, plugin.ErrInformationDisabled) {
+				slog.Debug("giosaq station snapshot skipped: information capability paused", "station", ref.Name)
+			} else {
+				slog.Warn("giosaq station snapshot emit failed", "station", ref.Name, "error", err)
+			}
 			continue
 		}
 		published++

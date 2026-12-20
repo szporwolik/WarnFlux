@@ -108,6 +108,36 @@ pass, not a state. It must go inactive after every run, otherwise the timer has
 no next activation to schedule and the self-healing loop stops after the first
 pass. Check the timer, not the service.
 
+## A panel-only host (no radio, no GPS)
+
+The same pass covers a server that carries just the broker and the station —
+no Direwolf sound card and no GPS receiver, so the `aprs` and `warnflux-time`
+stacks do not exist there. The stack list and the compose projects whose
+`unhealthy` containers the pass restarts are environment variables; the
+defaults are the full radio station. On such a host a systemd drop-in narrows
+them:
+
+```ini
+# /etc/systemd/system/warnflux-boot-up.service.d/panel-only.conf
+[Service]
+Environment="WARNFLUX_STACKS=mqtt warnflux"
+Environment="WARNFLUX_MANAGED_PROJECTS=mqtt warnflux"
+```
+
+The pass then runs `docker compose up -d` for those two stacks every five
+minutes, waits for the broker to become healthy before starting the station
+and restarts a station container that Docker reports as `unhealthy` (the
+image's `HEALTHCHECK` answers `/healthz`, and the web probe stays at the site
+root even when `web.base_path` moves the UI under a prefix). Refresh the units
+with `systemctl daemon-reload` after installing the drop-in. A pass looks like:
+
+```sh
+systemctl show warnflux-boot-up.service -p Result   # Result=success
+journalctl -u warnflux-boot-up.service -n 20 --no-pager
+docker ps --format '{{.Names}} {{.Status}}'        # mosquitto + warnflux healthy
+curl -sk -o /dev/null -w '%{http_code}\n' https://<domain>/<base_path>/healthz
+```
+
 ## Host information on the panel (optional mount)
 
 The dashboard's System card shows the kernel, the architecture, the processor

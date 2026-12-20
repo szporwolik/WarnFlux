@@ -208,15 +208,22 @@ func (w *basePathResponse) WriteHeader(status int) {
 			cookies[i] = w.rw.prefixCookiePath(c)
 		}
 	}
-	if status < 200 || status == http.StatusNoContent || status == http.StatusNotModified {
+	// A partial response carries a byte range of the original file: its
+	// length and Content-Range would no longer hold after a rewrite, so it
+	// (like the bodyless statuses) streams through untouched.
+	if status < 200 || status == http.StatusNoContent || status == http.StatusNotModified ||
+		status == http.StatusPartialContent {
+		w.ResponseWriter.WriteHeader(status)
 		return
 	}
 	ct := strings.ToLower(h.Get("Content-Type"))
 	w.html = strings.Contains(ct, "text/html")
 	w.rewrite = w.html || strings.Contains(ct, "javascript")
-	if w.rewrite {
-		h.Del("Content-Length")
+	if !w.rewrite {
+		w.ResponseWriter.WriteHeader(status)
+		return
 	}
+	h.Del("Content-Length")
 }
 
 func (w *basePathResponse) Write(b []byte) (int, error) {
@@ -232,18 +239,14 @@ func (w *basePathResponse) Write(b []byte) (int, error) {
 // Unwrap exposes the underlying writer to http.ResponseController.
 func (w *basePathResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// finish flushes the collected response.
+// finish flushes the rewritten body. Everything else was forwarded as it
+// was written.
 func (w *basePathResponse) finish() {
-	if !w.wrote {
-		return
-	}
-	h := w.ResponseWriter.Header()
-	if !w.rewrite {
-		w.ResponseWriter.WriteHeader(w.status)
+	if !w.wrote || !w.rewrite {
 		return
 	}
 	body := w.rw.rewrite(w.buf.String(), w.html)
-	h.Set("Content-Length", strconv.Itoa(len(body)))
+	w.ResponseWriter.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.ResponseWriter.WriteHeader(w.status)
 	if body != "" {
 		_, _ = io.WriteString(w.ResponseWriter, body)

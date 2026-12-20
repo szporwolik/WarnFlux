@@ -94,6 +94,13 @@ func TestBasePath(t *testing.T) {
 	if strings.Contains(js, `"/sosna/g"`) || strings.Contains(js, `"/sosna/" + anchor`) {
 		t.Errorf("app.js got a non-URL literal rewritten")
 	}
+
+	// Responses whose body is not markup or script stream through with
+	// their status and content intact (the API answers JSON).
+	apiResp, apiBody := env.get("/sosna/api/tiles/maxzoom")
+	if apiResp.StatusCode != http.StatusOK || !strings.HasPrefix(apiBody, `{"maxzoom":`) {
+		t.Errorf("GET /sosna/api/tiles/maxzoom = %d %q", apiResp.StatusCode, apiBody)
+	}
 }
 
 // TestBasePathRewrite pins the rewriting rules on the raw text: URLs are

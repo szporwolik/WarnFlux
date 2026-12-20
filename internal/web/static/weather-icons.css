@@ -21,7 +21,7 @@
  */
 @font-face {
   font-family: 'weathericons';
-  src: url('/static/weather-icons/weathericons-regular-webfont.woff2') format('woff2');
+  src: url('weather-icons/weathericons-regular-webfont.woff2') format('woff2');
   font-weight: normal;
   font-style: normal;
   font-display: block;

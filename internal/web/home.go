@@ -86,9 +86,12 @@ type homeView struct {
 	// render expanded; only minor starts collapsed.
 	Groups []homeSeverityGroup
 
-	// AprsEnabled turns the second home tab into the APRS neighbourhood
-	// map: centered on our locator, range circle, radar overlay and the
-	// stations held in the MQTT state.
+	// AprsEnabled turns the second home tab into the map: centered on our
+	// locator, range circle, radar overlay and the stations held in the
+	// MQTT state. It follows the APRS hub (which also supplies the map
+	// centre), so a station that keeps the hub on for ADS-B still has the
+	// map — AprsStations below decides whether there is radio traffic to
+	// show on it.
 	AprsEnabled   bool
 	AprsCenterLat float64
 	AprsCenterLon float64
@@ -96,6 +99,15 @@ type homeView struct {
 	AprsOwnLon    float64
 	AprsRadiusKM  float64
 	AprsCallsign  string
+	// AprsStations tells the page an APRS backend is really running
+	// (aprs-inet / aprs-radio plugin enabled): only then do the
+	// "Radio stations" card, the station layer and our own station pin
+	// belong on the map.
+	AprsStations bool
+	// MeshEnabled tells the page the Meshtastic node integration is
+	// running: only then does the "Meshtastic nodes" card belong on the
+	// map.
+	MeshEnabled bool
 
 	// RoadDataAttribution renders the GDDKiA KPD credit in the map footer.
 	// The data belong to the provider, so the credit appears whenever the
@@ -316,6 +328,8 @@ func (s *Server) buildHomeView(lang string) homeView {
 		v.AprsRadiusKM = s.aprs.AreaRadius()
 		v.AprsCallsign = s.aprs.Callsign()
 	}
+	v.AprsStations = s.aprsActive()
+	v.MeshEnabled = s.meshActive()
 	s.fillHomeEmcomState(&v, lang, nets)
 	return v
 }

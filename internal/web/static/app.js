@@ -1033,6 +1033,11 @@
   var ownLon = ownLonAttr ? parseFloat(ownLonAttr) : lon;
   var radiusKm = parseFloat(el.getAttribute("data-radius") || "0");
   var ownCall = el.getAttribute("data-callsign") || "";
+  // Radio subsystems the page actually has: a station with APRS (or
+  // Meshtastic) switched off renders no station card and no toggle, so the
+  // map must not poll the API or draw a layer for it either.
+  var aprsStationsOn = el.getAttribute("data-aprs-stations") === "1";
+  var meshOn = el.getAttribute("data-mesh") === "1";
 
   var map = null;
   var stationLayer = null;
@@ -1326,16 +1331,19 @@
     // (data-own-lat/lon), in the same badge style as the other pins. The
     // collection-radius circle is drawn around the operational-area
     // center (data-lat/lon), not around the station: the area center is
-    // the virtual middle of the towns we serve.
-    var ownMarker = L.marker([ownLat, ownLon], {
-      icon: wfBadge({
-        color: "#007a3d",
-        glyph: ADMIN_ICONS.aprs,
-        label: ownCall || tr("map.our_station")
-      }),
-      riseOnHover: true
-    }).addTo(map);
-    ownMarker.bindTooltip(ownCall || tr("map.our_station"), { direction: "top" });
+    // the virtual middle of the towns we serve. The pin itself is an APRS
+    // station — without an APRS backend there is nothing behind it.
+    if (aprsStationsOn) {
+      var ownMarker = L.marker([ownLat, ownLon], {
+        icon: wfBadge({
+          color: "#007a3d",
+          glyph: ADMIN_ICONS.aprs,
+          label: ownCall || tr("map.our_station")
+        }),
+        riseOnHover: true
+      }).addTo(map);
+      ownMarker.bindTooltip(ownCall || tr("map.our_station"), { direction: "top" });
+    }
     if (radiusKm > 0) {
       rangeCircle = L.circle([lat, lon], {
         radius: radiusKm * 1000,
@@ -1347,14 +1355,18 @@
     // Unified controls (layers, fit view, my location) at the top-right.
     enableRadar();
     addMapControls(map);
-    refreshStations();
-    refreshMeshNodes();
+    if (aprsStationsOn) {
+      refreshStations();
+      window.setInterval(refreshStations, STATION_POLL_MS);
+    }
+    if (meshOn) {
+      refreshMeshNodes();
+      window.setInterval(refreshMeshNodes, STATION_POLL_MS);
+    }
     refreshHazards();
     refreshWeather();
     refreshAircraft();
     refreshAirQuality();
-    window.setInterval(refreshStations, STATION_POLL_MS);
-    window.setInterval(refreshMeshNodes, STATION_POLL_MS);
     window.setInterval(refreshWeather, WEATHER_POLL_MS);
     window.setInterval(refreshAircraft, AIRCRAFT_POLL_MS);
     window.setInterval(refreshAirQuality, AQ_POLL_MS);
@@ -1648,6 +1660,7 @@
   }
 
   function refreshStations() {
+    if (!aprsStationsOn) { return; }
     fetch("/api/aprs/stations")
       .then(function (r) { return r.ok ? r.json() : []; })
       .then(function (stations) {
@@ -1896,6 +1909,7 @@
   // operational ring become map pins (the "meshtastic" layer); nodes
   // without a position render as a badge list below the cards.
   function refreshMeshNodes() {
+    if (!meshOn) { return; }
     var block = document.getElementById("hw-mesh-block");
     fetch("/api/meshtastic/stations")
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -3086,7 +3100,11 @@
     }],
     ["airquality", tr("map.layer.airquality"), function () { return aqLayer; }],
     ["aircraft", tr("map.layer.aircraft"), function () { return aircraftLayer; }]
-  ];
+  ].filter(function (def) {
+    if (def[0] === "stations") { return aprsStationsOn; }
+    if (def[0] === "meshtastic") { return meshOn; }
+    return true;
+  });
   // Side-effect-free layer lookups: used to resolve a layer's toggle
   // button without flipping switches (the radar def[2] toggles state).
   var LAYER_GETTERS = {

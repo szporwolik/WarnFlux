@@ -15,3 +15,8 @@ func RewriteBaseURLsForTest(base, body string) string {
 func PrefixLocationForTest(base, loc string) string {
 	return basePathRewriter{base: base}.prefixLocation(loc)
 }
+
+// RewriteBaseCSSForTest exposes the stylesheet rewriter to the black-box tests.
+func RewriteBaseCSSForTest(base, body string) string {
+	return basePathRewriter{base: base}.rewriteCSS(body)
+}

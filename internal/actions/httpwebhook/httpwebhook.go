@@ -89,10 +89,11 @@ type webhookPayload struct {
 		UpdatedAt        string   `json:"updated_at"`
 	} `json:"event"`
 	App struct {
-		Version string `json:"version"`
-		Header1 string `json:"header1"`
-		Domain  string `json:"domain"`
-		RepoURL string `json:"repo_url"`
+		Version  string `json:"version"`
+		Header1  string `json:"header1"`
+		Domain   string `json:"domain"`
+		BasePath string `json:"base_path,omitempty"`
+		RepoURL  string `json:"repo_url"`
 	} `json:"app"`
 }
 
@@ -341,6 +342,7 @@ func (p *webhookAction) buildPayload(req action.ActionRequest) webhookPayload {
 	w.App.Version = req.App.Version
 	w.App.Header1 = req.App.Header1
 	w.App.Domain = req.App.Domain
+	w.App.BasePath = req.App.BasePath
 	w.App.RepoURL = req.App.RepoURL
 	return w
 }

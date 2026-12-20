@@ -2914,6 +2914,16 @@ a.group-chip:hover { border-color: var(--focus); color: var(--accent); }
 /* Aircraft markers (ADS-B layer) use the unified badge, like every
    other category; no dedicated marker class remains. */
 
+/* A Leaflet map on a scrolling page used to paint over the sticky top bar:
+   its panes carry z-index 400-800 in the root stacking context while the bar
+   sits at 15. Giving every map container its own stacking context keeps the
+   whole map — panes, controls, popups and tooltips — underneath the app
+   chrome, whatever the page layout does. */
+.leaflet-container {
+  position: relative;
+  z-index: 0;
+}
+
 /* Leaflet popups and tooltips follow the app theme: muted text, forecast
    chips and severity badges stay readable in the dark theme instead of
    dark-on-dark or light-on-white clashes. The .leaflet-container prefix

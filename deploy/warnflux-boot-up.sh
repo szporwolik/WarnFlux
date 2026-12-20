@@ -33,6 +33,13 @@ set -eu
 DOCKER_ROOT="${WARNFLUX_DOCKER_ROOT:-/srv/docker}"
 CLOCK_WAIT_SECONDS="${WARNFLUX_CLOCK_WAIT_SECONDS:-120}"
 DEVICE_WAIT_SECONDS="${WARNFLUX_DEVICE_WAIT_SECONDS:-60}"
+# The stacks this pass starts, in order, and the compose projects whose
+# unhealthy containers it restarts. The defaults are the full radio station
+# (broker -> radio -> clock discipline -> station). A host that carries only
+# the panel sets its own list (deploy/README.md), e.g. WARNFLUX_STACKS="mqtt
+# warnflux" WARNFLUX_MANAGED_PROJECTS="mqtt warnflux".
+STACKS="${WARNFLUX_STACKS:-mqtt aprs warnflux-time warnflux}"
+MANAGED_PROJECTS="${WARNFLUX_MANAGED_PROJECTS:-mqtt aprs warnflux warnflux-time}"
 # Where the device-mapping fingerprints live (see devices_fingerprint).
 STATE_DIR="${WARNFLUX_STATE_DIR:-/var/lib/warnflux}"
 # The AIOC cable's HID interface, addressed by a stable name instead of
@@ -211,16 +218,21 @@ compose_up() {
 restart_unhealthy() {
 	for name in $(docker ps --filter health=unhealthy --format '{{.Names}}'); do
 		project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$name" 2>/dev/null || true)
-		case "$project" in
-		mqtt | aprs | warnflux | warnflux-time)
+		if project_managed "$project"; then
 			log "$name: unhealthy (project $project) - restarting"
 			docker restart "$name" >/dev/null || log "$name: restart failed"
-			;;
-		*)
+		else
 			log "$name: unhealthy but not managed here - left alone"
-			;;
-		esac
+		fi
 	done
+}
+
+# project_managed reports whether a compose project belongs to this pass.
+project_managed() {
+	for p in $MANAGED_PROJECTS; do
+		[ "$1" = "$p" ] && return 0
+	done
+	return 1
 }
 
 # record_boot appends one line per boot to the station's own history. The host
@@ -261,17 +273,26 @@ if ! mkdir -p "$STATE_DIR" 2>/dev/null; then
 fi
 record_boot || true
 
-# Broker first: the station's receiver, the radio's pub/sub and other hosts
-# all connect to it at start-up.
-compose_up mqtt
-wait_for_healthy mosquitto 90 || true
-# Radio: needs the AIOC sound card (and its tty for PTT).
-ensure_ptt_link || true
-compose_up aprs
-# Clock discipline: needs the GPS receiver; serves UDP 123 to the LAN.
-compose_up warnflux-time
-# The station itself.
-compose_up warnflux
+# Each stack in the configured order. The two special cases wait for what the
+# next stack connects to: the broker, and the radio's sound card.
+for stack in $STACKS; do
+	case "$stack" in
+	mqtt)
+		# Broker first: the station's receiver, the radio's pub/sub and
+		# other hosts all connect to it at start-up.
+		compose_up mqtt
+		wait_for_healthy mosquitto 90 || true
+		;;
+	aprs)
+		# Radio: needs the AIOC sound card (and its tty for PTT).
+		ensure_ptt_link || true
+		compose_up aprs
+		;;
+	*)
+		compose_up "$stack"
+		;;
+	esac
+done
 
 # Last: anything that came back but stopped answering (see restart_unhealthy).
 restart_unhealthy

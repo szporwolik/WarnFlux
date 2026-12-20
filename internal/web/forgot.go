@@ -272,7 +272,7 @@ func (s *Server) resetOrigin() string {
 		scheme = "https"
 	}
 	if d := strings.TrimSpace(s.DisplayDomain()); d != "" {
-		return scheme + "://" + d
+		return scheme + "://" + d + s.cfg.BasePath
 	}
 	return ""
 }

@@ -426,10 +426,11 @@ func (s *Server) handleMassSend(w http.ResponseWriter, r *http.Request) {
 		username: sess.username,
 		lang:     lang,
 		app: action.AppInfo{
-			Version: s.version,
-			Header1: s.displayHeader1(),
-			Domain:  s.DisplayDomain(),
-			RepoURL: repoURL,
+			Version:  s.version,
+			Header1:  s.displayHeader1(),
+			Domain:   s.DisplayDomain(),
+			BasePath: s.cfg.BasePath,
+			RepoURL:  repoURL,
 		},
 	})
 	http.Redirect(w, r, "/mass?job="+url.QueryEscape(job.id), http.StatusSeeOther)

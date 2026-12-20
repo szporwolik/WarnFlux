@@ -810,20 +810,10 @@ func subjectOf(cfg Config, req action.ActionRequest, lang string) string {
 // the public home page. Empty when no public domain is configured or the
 // event carries no key.
 func messageURL(req action.ActionRequest, key string) string {
-	domain := strings.TrimSpace(req.App.Domain)
-	if domain == "" || key == "" {
+	if key == "" {
 		return ""
 	}
-	scheme := "https://"
-	if i := strings.Index(domain, "://"); i >= 0 {
-		scheme = domain[:i+3]
-		domain = domain[i+3:]
-	}
-	domain = strings.TrimSuffix(domain, "/")
-	if domain == "" {
-		return ""
-	}
-	return scheme + domain + "/message/" + url.PathEscape(key)
+	return action.PublicURL(req.App, "/message/"+url.PathEscape(key))
 }
 
 // humanTime renders one event timestamp in the STATION's display zone (no

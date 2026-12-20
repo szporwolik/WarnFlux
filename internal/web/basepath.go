@@ -48,6 +48,9 @@ var (
 	basePathAttrURL = regexp.MustCompile(`(?i)\b(?:href|src|action|poster|formaction|data-url|data-href)=(["'])(/[^"']*)`)
 	// basePathScriptURL matches a quoted root-relative URL in script code.
 	basePathScriptURL = regexp.MustCompile(`(["'\x60])/(` + strings.Join(basePathSegments, "|") + `)(?:[/?#)"'\x60]|$)`)
+	// basePathCSSURL matches a root-relative url() reference in a
+	// stylesheet: url('/static/x.woff2'), url(/static/x.png).
+	basePathCSSURL = regexp.MustCompile(`url\(\s*['"]?(/[^'")\s]*)`)
 	// basePathCookiePath matches the Path attribute of a Set-Cookie value.
 	basePathCookiePath = regexp.MustCompile(`(?i)(;\s*path=)(/[^;]*)`)
 	// basePathHeadTag finds the <head> element the base-path meta goes after.
@@ -74,10 +77,10 @@ func (rw basePathRewriter) prefixedAt(rest string) bool {
 	return false
 }
 
-// rewrite re-prefixes every root-relative URL in s that is not prefixed yet.
-// Both patterns are scanned over the same text, so the insert positions are
-// deduplicated before splicing. isHTML also injects the <meta name="wf-base">
-// the scripts read for the URLs they assemble at runtime.
+// rewrite re-prefixes every root-relative URL in an HTML or script body that
+// is not prefixed yet. Both patterns are scanned over the same text, so the
+// insert positions are deduplicated before splicing. isHTML also injects the
+// <meta name="wf-base"> the scripts read for the URLs they assemble at runtime.
 func (rw basePathRewriter) rewrite(s string, isHTML bool) string {
 	if rw.base == "" || !strings.Contains(s, "/") {
 		return s
@@ -95,6 +98,33 @@ func (rw basePathRewriter) rewrite(s string, isHTML bool) string {
 	for _, m := range basePathScriptURL.FindAllStringSubmatchIndex(s, -1) {
 		add(m[3]) // right after the opening quote, at the "/"
 	}
+	out := rw.splice(s, positions)
+	if isHTML {
+		out = rw.injectMeta(out)
+	}
+	return out
+}
+
+// rewriteCSS re-prefixes the root-relative url() references of a stylesheet:
+// a font or an image written as url('/static/...') keeps pointing at the
+// embedded asset once the UI moved under web.base_path.
+func (rw basePathRewriter) rewriteCSS(s string) string {
+	if rw.base == "" || !strings.Contains(s, "url(") {
+		return s
+	}
+	var positions []int
+	for _, m := range basePathCSSURL.FindAllStringSubmatchIndex(s, -1) {
+		pos := m[2] // start of the quoted path, at the "/"
+		if pos < 0 || pos >= len(s) || rw.prefixedAt(s[pos:]) {
+			continue
+		}
+		positions = append(positions, pos)
+	}
+	return rw.splice(s, positions)
+}
+
+// splice inserts the prefix at every position (sorted, deduplicated).
+func (rw basePathRewriter) splice(s string, positions []int) string {
 	if len(positions) == 0 {
 		return s
 	}
@@ -111,11 +141,7 @@ func (rw basePathRewriter) rewrite(s string, isHTML bool) string {
 		last = pos
 	}
 	b.WriteString(s[last:])
-	out := b.String()
-	if isHTML {
-		out = rw.injectMeta(out)
-	}
-	return out
+	return b.String()
 }
 
 // injectMeta stamps the prefix into the page so app.js can recognise its own
@@ -189,6 +215,7 @@ type basePathResponse struct {
 	status  int
 	rewrite bool
 	html    bool
+	css     bool
 	buf     bytes.Buffer
 	wrote   bool
 }
@@ -218,7 +245,8 @@ func (w *basePathResponse) WriteHeader(status int) {
 	}
 	ct := strings.ToLower(h.Get("Content-Type"))
 	w.html = strings.Contains(ct, "text/html")
-	w.rewrite = w.html || strings.Contains(ct, "javascript")
+	w.css = strings.Contains(ct, "text/css")
+	w.rewrite = w.html || w.css || strings.Contains(ct, "javascript")
 	if !w.rewrite {
 		w.ResponseWriter.WriteHeader(status)
 		return
@@ -245,7 +273,12 @@ func (w *basePathResponse) finish() {
 	if !w.wrote || !w.rewrite {
 		return
 	}
-	body := w.rw.rewrite(w.buf.String(), w.html)
+	body := w.buf.String()
+	if w.css {
+		body = w.rw.rewriteCSS(body)
+	} else {
+		body = w.rw.rewrite(body, w.html)
+	}
 	w.ResponseWriter.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.ResponseWriter.WriteHeader(w.status)
 	if body != "" {

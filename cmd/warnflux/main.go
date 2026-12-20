@@ -256,15 +256,34 @@ func mirrorConfigs(cfg *config.Config) []meshtastic.MirrorConfig {
 	return out
 }
 
-func publicSite(domain string) string {
+// publicSite renders the configured public address of the instance: the
+// domain plus the base path the UI is served under (web.base_path, "" = the
+// site root). Every outbound text that points a reader at the station — the
+// radio status line, the Discord notices — carries this form, so a reader
+// lands on the page the configuration really serves.
+func publicSite(domain, basePath string) string {
 	d := strings.TrimSuffix(strings.TrimSpace(domain), "/")
 	if d == "" {
 		return ""
 	}
-	if strings.Contains(d, "://") {
-		return d
+	if !strings.Contains(d, "://") {
+		d = "https://" + d
 	}
-	return "https://" + d
+	base := strings.TrimSuffix(strings.TrimSpace(basePath), "/")
+	if base != "" && !strings.HasPrefix(base, "/") {
+		base = "/" + base
+	}
+	return d + base
+}
+
+// publicAddress renders the configured public address without the scheme:
+// the form the radio banner shows ("lab.sp9moa.pl/sosna").
+func publicAddress(domain, basePath string) string {
+	d := strings.TrimSuffix(strings.TrimSpace(domain), "/")
+	if i := strings.Index(d, "://"); i >= 0 {
+		d = d[i+3:]
+	}
+	return strings.TrimSuffix(d+strings.TrimSuffix(strings.TrimSpace(basePath), "/"), "/")
 }
 
 // hazardsForRadio renders the active-hazard list for the public /hazard
@@ -892,7 +911,7 @@ func run(configPath string, checkConfig bool) error {
 	// The installation banner answers unknown slash commands on the radio
 	// CLI and rides the periodic emcom presence beacon.
 	identity := fmt.Sprintf("WarnFlux v%s - %s - %s",
-		resolvedVersion, cfg.Web.Header1, cfg.Web.Domain)
+		resolvedVersion, cfg.Web.Header1, publicAddress(cfg.Web.Domain, cfg.Web.BasePath))
 
 	// The Meshtastic hub owns the Companion serial session to the Heltec
 	// node; the source plugin, the meshtastic action and the admin page
@@ -911,7 +930,7 @@ func run(configPath string, checkConfig bool) error {
 		EmcomInterval:        cfg.Meshtastic.EmcomInterval,
 		EmcomHazardsInterval: cfg.Meshtastic.EmcomHazardsInterval,
 		EmcomIdentity:        identity,
-		EmcomSite:            publicSite(cfg.Web.Domain),
+		EmcomSite:            publicSite(cfg.Web.Domain, cfg.Web.BasePath),
 		PinUserNodes:         cfg.Meshtastic.PinUserNodes,
 		PinInterval:          cfg.Meshtastic.PinUserNodesInterval,
 		TrafficMirror: meshtastic.MirrorConfig{
@@ -1571,7 +1590,7 @@ func run(configPath string, checkConfig bool) error {
 		if notifier, ok := discordaction.NotifierOf(p); ok {
 			notifier.ConfigureNotices(discordaction.NoticesConfig{
 				Identity: identity,
-				Site:     publicSite(cfg.Web.Domain),
+				Site:     publicSite(cfg.Web.Domain, cfg.Web.BasePath),
 				Uptime:   func() string { return formatUptime(time.Since(processStart)) },
 				Summary:  func() discordaction.HazardSummary { return discordSummaryFromMirror(mirror) },
 			})

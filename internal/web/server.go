@@ -961,6 +961,12 @@ func (s *Server) templateFuncs() template.FuncMap {
 		"messagesNav": func(role, username string) bool {
 			return role == "admin" || s.userInAnyGroup(username)
 		},
+		// The radio pages disappear from the sidebar while their subsystem
+		// is switched off in the configuration: a station without APRS or
+		// SMS has no business offering an empty page in the menu.
+		"aprsNav": func() bool { return s.aprsActive() },
+		"gsmNav":  func() bool { return s.gsmActive() },
+		"meshNav": func() bool { return s.meshActive() },
 		// shortCommit trims full hashes for display (links keep the
 		// full hash; cache-busting query strings must too).
 		"shortCommit": func(s string) string {

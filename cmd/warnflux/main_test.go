@@ -289,18 +289,29 @@ func TestHazardSummaryFromMirror(t *testing.T) {
 }
 
 // TestPublicSite pins the link the mesh status line points at: a bare
-// host (the usual configuration) gets the scheme, an explicit URL stays.
+// host (the usual configuration) gets the scheme, an explicit URL stays and
+// the configured base path rides at the end — the address a reader is given
+// must be the one the station really serves.
 func TestPublicSite(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"sosna.sp9moa.pl", "https://sosna.sp9moa.pl"},
-		{" sosna.sp9moa.pl/ ", "https://sosna.sp9moa.pl"},
-		{"https://sosna.sp9moa.pl", "https://sosna.sp9moa.pl"},
-		{"http://spok.example.com", "http://spok.example.com"},
-		{"", ""},
+	for _, tc := range []struct{ in, base, want string }{
+		{"sosna.sp9moa.pl", "", "https://sosna.sp9moa.pl"},
+		{" sosna.sp9moa.pl/ ", "", "https://sosna.sp9moa.pl"},
+		{"https://sosna.sp9moa.pl", "", "https://sosna.sp9moa.pl"},
+		{"http://spok.example.com", "", "http://spok.example.com"},
+		{"lab.sp9moa.pl", "/sosna", "https://lab.sp9moa.pl/sosna"},
+		{"lab.sp9moa.pl", "sosna/", "https://lab.sp9moa.pl/sosna"},
+		{"", "/sosna", ""},
 	} {
-		if got := publicSite(tc.in); got != tc.want {
-			t.Errorf("publicSite(%q) = %q, want %q", tc.in, got, tc.want)
+		if got := publicSite(tc.in, tc.base); got != tc.want {
+			t.Errorf("publicSite(%q, %q) = %q, want %q", tc.in, tc.base, got, tc.want)
 		}
+	}
+	// The radio banner carries the same address, without the scheme.
+	if got := publicAddress("lab.sp9moa.pl", "/sosna"); got != "lab.sp9moa.pl/sosna" {
+		t.Errorf("publicAddress = %q, want lab.sp9moa.pl/sosna", got)
+	}
+	if got := publicAddress("sosna.sp9moa.pl", ""); got != "sosna.sp9moa.pl" {
+		t.Errorf("publicAddress = %q, want sosna.sp9moa.pl", got)
 	}
 }
 

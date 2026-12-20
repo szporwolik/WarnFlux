@@ -95,6 +95,17 @@ func TestBasePath(t *testing.T) {
 		t.Errorf("app.js got a non-URL literal rewritten")
 	}
 
+	// The weather icon font lives next to its stylesheet: a root-relative
+	// url() there used to 404 under a base path and every icon rendered as
+	// an empty box.
+	_, iconsCSS := env.get("/sosna/static/weather-icons.css")
+	if strings.Contains(iconsCSS, "url('/static/") || strings.Contains(iconsCSS, `url("/static/`) {
+		t.Errorf("weather-icons.css still points at the site root")
+	}
+	if !strings.Contains(iconsCSS, "weather-icons/weathericons-regular-webfont.woff2") {
+		t.Errorf("weather-icons.css lost its font reference")
+	}
+
 	// Responses whose body is not markup or script stream through with
 	// their status and content intact (the API answers JSON).
 	apiResp, apiBody := env.get("/sosna/api/tiles/maxzoom")
@@ -130,5 +141,21 @@ func TestBasePathRewrite(t *testing.T) {
 	// An absolute Location (an external redirect) stays untouched.
 	if loc := web.PrefixLocationForTest("/sosna", "https://example.org/x"); loc != "https://example.org/x" {
 		t.Errorf("absolute Location was rewritten to %q", loc)
+	}
+	// Stylesheets: a root-relative url() is prefixed, a relative one stays
+	// (the fonts next to the stylesheet keep resolving).
+	css := `@font-face{src:url('/static/f.woff2') format('woff2')}` +
+		`@font-face{src:url("fonts/inter.woff2")}` +
+		`.x{background:url(/static/icons/a.png)}`
+	cssOut := web.RewriteBaseCSSForTest("/sosna", css)
+	for _, want := range []string{
+		`url('/sosna/static/f.woff2')`, `url("fonts/inter.woff2")`, `url(/sosna/static/icons/a.png)`,
+	} {
+		if !strings.Contains(cssOut, want) {
+			t.Errorf("CSS rewrite lost %s in: %s", want, cssOut)
+		}
+	}
+	if strings.Contains(cssOut, "/sosna/sosna") {
+		t.Errorf("CSS rewrite prefixed twice: %s", cssOut)
 	}
 }

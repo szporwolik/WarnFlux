@@ -413,6 +413,34 @@ func TestLoadInvalidStorageDriver(t *testing.T) {
 	}
 }
 
+func TestLoadWebBasePath(t *testing.T) {
+	// A prefix is normalized to the canonical "/segment" form; a bare "/"
+	// or trailing slashes mean the site root.
+	for raw, want := range map[string]string{
+		"":           "",
+		"/":          "",
+		"sosna":      "/sosna",
+		"/sosna/":    "/sosna",
+		"/a/b/":      "/a/b",
+		"  /sosna  ": "/sosna",
+	} {
+		cfg, err := Load(writeTempConfig(t, "web:\n  base_path: \""+raw+"\"\n"))
+		if err != nil {
+			t.Fatalf("Load base_path=%q: %v", raw, err)
+		}
+		if cfg.Web.BasePath != want {
+			t.Errorf("base_path %q = %q, want %q", raw, cfg.Web.BasePath, want)
+		}
+	}
+	// Query strings, wildcards and traversal are rejected: the prefix is
+	// spliced into every generated URL.
+	for _, bad := range []string{"/so sna", "/sosna?x=1", "/sosna#frag", "/a//b", "/../x", "/sosna*"} {
+		if _, err := Load(writeTempConfig(t, "web:\n  base_path: \""+bad+"\"\n")); err == nil {
+			t.Errorf("expected error for base_path %q, got nil", bad)
+		}
+	}
+}
+
 func TestLoadTimezone(t *testing.T) {
 	// Default: Europe/Warsaw even without an explicit setting.
 	cfg, err := Load(writeTempConfig(t, "app:\n  log_level: info\n"))

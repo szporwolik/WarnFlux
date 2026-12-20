@@ -417,7 +417,7 @@ func New(cfg config.Web, st *state.State, receivers *mqttreceiver.Manager,
 	s.domain.Store(cfg.Domain)
 	s.routes(http.FileServerFS(static))
 	s.httpSrv = &http.Server{
-		Handler:           securityHeaders(s.mux),
+		Handler:           basePath(cfg.BasePath, securityHeaders(s.mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Slowloris / connection-exhaustion bounds: the UI has no long
 		// polls, so modest read/write/idle limits are safe.

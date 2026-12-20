@@ -35,6 +35,9 @@ type AppInfo struct {
 	// Domain is the public domain this instance is served under, e.g.
 	// "spok.example.com". May include a scheme; actions normalize it.
 	Domain string `json:"domain"`
+	// BasePath is the URL prefix the instance is served under ("" = the
+	// site root, e.g. "/sosna"); deep links carry it after the domain.
+	BasePath string `json:"base_path,omitempty"`
 	// RepoURL is the public repository link.
 	RepoURL string `json:"repo_url"`
 	// Timezone is the station's display zone (IANA name, "UTC" when the
@@ -42,6 +45,30 @@ type AppInfo struct {
 	// timestamps in it and NAME it, so a reader never has to guess which
 	// clock a mail shows. Storage and logs stay UTC.
 	Timezone string `json:"timezone,omitempty"`
+}
+
+// PublicURL joins the configured public domain, the base path and a
+// root-relative path into the absolute link outbound messages carry (deep
+// links, password-reset links). Empty when no domain is configured.
+func PublicURL(app AppInfo, path string) string {
+	domain := strings.TrimSpace(app.Domain)
+	if domain == "" {
+		return ""
+	}
+	scheme := "https://"
+	if i := strings.Index(domain, "://"); i >= 0 {
+		scheme = domain[:i+3]
+		domain = domain[i+3:]
+	}
+	domain = strings.TrimSuffix(domain, "/")
+	if domain == "" {
+		return ""
+	}
+	base := strings.TrimSuffix(strings.TrimSpace(app.BasePath), "/")
+	if base != "" && !strings.HasPrefix(base, "/") {
+		base = "/" + base
+	}
+	return scheme + domain + base + path
 }
 
 // DisplayZone resolves the station's display zone from the application

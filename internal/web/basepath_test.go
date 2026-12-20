@@ -1,0 +1,127 @@
+package web_test
+
+import (
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/szporwolik/WarnFlux/internal/web"
+)
+
+// TestBasePath serves the whole UI under a URL prefix: the prefixed paths
+// answer, the bare ones are not reachable, and every URL the pages emit —
+// links, scripts, redirects and cookies — carries the prefix.
+func TestBasePath(t *testing.T) {
+	cfg := defaultTestWebConfig()
+	cfg.BasePath = "/sosna"
+	env := newTestEnvWeb(t, cfg, nil, nil, nil, nil, nil, nil)
+
+	// The bare prefix redirects to the canonical trailing-slash form.
+	resp, _ := env.get("/sosna")
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/sosna/" {
+		t.Fatalf("GET /sosna = %d %q, want 302 to /sosna/", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	// Unprefixed UI paths do not exist any more.
+	if resp, _ := env.get("/login"); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /login = %d, want 404 outside the base path", resp.StatusCode)
+	}
+	// Probes stay reachable at the site root for health checks and scrapers.
+	if resp, _ := env.get("/healthz"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /healthz = %d, want 200", resp.StatusCode)
+	}
+
+	resp, html := env.get("/sosna/login")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /sosna/login = %d", resp.StatusCode)
+	}
+	if strings.Contains(html, `href="/static/`) || strings.Contains(html, `action="/login`) {
+		t.Errorf("login page kept a root-relative URL: %s", html)
+	}
+	if !strings.Contains(html, `href="/sosna/static/style.css`) {
+		t.Errorf("login page misses the prefixed stylesheet: %s", html)
+	}
+	if !strings.Contains(html, `<meta name="wf-base" content="/sosna">`) {
+		t.Errorf("login page misses the wf-base meta: %s", html)
+	}
+
+	// Logging in under the prefix: the form action, the redirect target and
+	// the cookies all live under the prefix.
+	csrf := extractCSRF(t, html)
+	form := url.Values{"csrf": {csrf}, "username": {testUsername}, "password": {testPassword}}
+	post, err := http.NewRequest(http.MethodPost, env.srv.URL+"/sosna/login", strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp2, err := env.client.Do(post)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp2.Body)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusSeeOther {
+		t.Fatalf("POST /sosna/login = %d, want 303", resp2.StatusCode)
+	}
+	if loc := resp2.Header.Get("Location"); loc != "/sosna/dashboard" {
+		t.Errorf("login redirect = %q, want /sosna/dashboard", loc)
+	}
+	for _, c := range resp2.Header.Values("Set-Cookie") {
+		if !strings.Contains(c, "Path=/sosna") {
+			t.Errorf("cookie outside the base path: %s", c)
+		}
+	}
+
+	// An authenticated page renders with prefixed navigation.
+	resp3, dash := env.get("/sosna/dashboard")
+	if resp3.StatusCode != http.StatusOK {
+		t.Fatalf("GET /sosna/dashboard = %d", resp3.StatusCode)
+	}
+	if !strings.Contains(dash, `href="/sosna/config"`) {
+		t.Errorf("dashboard navigation is not prefixed: %s", dash)
+	}
+
+	// The embedded script is rewritten too: literal paths get the prefix and
+	// non-URL literals stay untouched.
+	jsResp, js := env.get("/sosna/static/app.js")
+	if jsResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /sosna/static/app.js = %d", jsResp.StatusCode)
+	}
+	if !strings.Contains(js, `"/sosna/api/tiles/maxzoom"`) {
+		t.Errorf("app.js URLs are not prefixed")
+	}
+	if strings.Contains(js, `"/sosna/g"`) || strings.Contains(js, `"/sosna/" + anchor`) {
+		t.Errorf("app.js got a non-URL literal rewritten")
+	}
+}
+
+// TestBasePathRewrite pins the rewriting rules on the raw text: URLs are
+// prefixed once, root links and cookie paths follow, and non-URL strings
+// that merely contain a slash stay as they are.
+func TestBasePathRewrite(t *testing.T) {
+	in := `<a href="/">home</a><a href="/help">help</a><img src="/static/icons.svg">` +
+		`<a href='https://example.org/'>ext</a>` +
+		`<script>fetch("/partials/home");var s="/";x.replace(/a/g,"b");var m="/message/"+k;</script>` +
+		`<a href="/sosna/already">again</a>`
+	got := web.RewriteBaseURLsForTest("/sosna", in)
+	for _, want := range []string{
+		`href="/sosna/"`, `href="/sosna/help"`, `src="/sosna/static/icons.svg"`,
+		`href='https://example.org/'`, `fetch("/sosna/partials/home")`,
+		`var s="/"`, `x.replace(/a/g,"b")`, `var m="/sosna/message/"`, `href="/sosna/already"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("rewrite lost %s in: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "/sosna/sosna") {
+		t.Errorf("rewrite prefixed twice: %s", got)
+	}
+	if loc := web.PrefixLocationForTest("/sosna", "/login"); loc != "/sosna/login" {
+		t.Errorf("Location %q was not prefixed", loc)
+	}
+	// An absolute Location (an external redirect) stays untouched.
+	if loc := web.PrefixLocationForTest("/sosna", "https://example.org/x"); loc != "https://example.org/x" {
+		t.Errorf("absolute Location was rewritten to %q", loc)
+	}
+}

@@ -497,20 +497,10 @@ func detailsLink(req action.ActionRequest) string {
 		return ""
 	}
 	key := req.Event.Hazard.Key
-	domain := strings.TrimSpace(req.App.Domain)
-	if key == "" || domain == "" {
+	if key == "" {
 		return ""
 	}
-	scheme := "https://"
-	if i := strings.Index(domain, "://"); i >= 0 {
-		scheme = domain[:i+3]
-		domain = domain[i+3:]
-	}
-	domain = strings.TrimSuffix(domain, "/")
-	if domain == "" {
-		return ""
-	}
-	return scheme + domain + "/message/" + url.PathEscape(key)
+	return action.PublicURL(req.App, "/message/"+url.PathEscape(key))
 }
 
 // messageText renders one Discord message from the canonical event

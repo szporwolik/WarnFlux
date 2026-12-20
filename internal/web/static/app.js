@@ -11,6 +11,21 @@
       window.WF_OFFLINE === true;
   }
 
+  // web.base_path: the server re-prefixes the static URLs, but the ones this
+  // script derives from window.location at runtime must be trimmed by hand.
+  // The prefix arrives in <meta name="wf-base"> (injected by the server).
+  var wfBase = (function () {
+    var m = document.querySelector('meta[name="wf-base"]');
+    return m ? (m.getAttribute("content") || "") : "";
+  })();
+  function wfLocalPath(path) {
+    if (wfBase && path.indexOf(wfBase) === 0) {
+      path = path.slice(wfBase.length);
+      return path === "" ? "/" : path;
+    }
+    return path;
+  }
+
   // The local tile tree has a limited depth; beyond it Leaflet must
   // stretch the deepest tiles (maxNativeZoom) instead of requesting
   // missing zoom levels. The deepest level comes from the server once
@@ -4068,7 +4083,7 @@
     // it already ended (expired/cancelled), the hazard API still serves
     // it so the mail link shows WHAT the message was about, with the
     // ended note on top.
-    var deepLink = /^\/message\/(.+)$/.exec(window.location.pathname);
+    var deepLink = /^\/message\/(.+)$/.exec(wfLocalPath(window.location.pathname));
     if (deepLink) {
       var key = decodeURIComponent(deepLink[1]);
       var tries = 0;

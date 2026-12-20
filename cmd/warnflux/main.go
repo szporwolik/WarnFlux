@@ -506,6 +506,7 @@ func startAdminDigest(ctx context.Context, cfg *config.Config, store *sqlite.Sto
 		Version:  version,
 		Header1:  cfg.Web.Header1,
 		Domain:   cfg.Web.Domain,
+		BasePath: cfg.Web.BasePath,
 		RepoURL:  appinfo.RepoURL,
 		Timezone: zoneName,
 	}
@@ -1613,6 +1614,7 @@ func run(configPath string, checkConfig bool) error {
 		Version:  resolvedVersion,
 		Header1:  cfg.Web.Header1,
 		Domain:   cfg.Web.Domain,
+		BasePath: cfg.Web.BasePath,
 		RepoURL:  appinfo.RepoURL,
 		Timezone: zoneName,
 	}, trails, met)

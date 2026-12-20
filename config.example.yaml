@@ -826,6 +826,15 @@ web:
   # email reset (recovery stays with an administrator on the machine).
   domain: "warnflux.example.org"
 
+  # URL prefix the whole UI is served under ("" = the site root). Set it
+  # when this instance shares one host with other services, e.g.
+  # /sosna for https://lab.example.org/sosna: the reverse proxy forwards
+  # the prefixed paths unchanged and WarnFlux strips the prefix itself.
+  # Every URL it emits carries the prefix — links, scripts, redirects,
+  # cookies and the deep links in notifications. /healthz, /readyz and
+  # /metrics stay reachable both with and without the prefix.
+  base_path: ""
+
   # Offline mode: the startup state of the station's offline switch (an
   # admin toggles the same switch at runtime on the admin Config page,
   # changes apply immediately). When on, WarnFlux suspends EVERY

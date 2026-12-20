@@ -604,6 +604,13 @@ type Web struct {
 	// empty disables links. No scheme required — https is assumed when
 	// absent. No path.
 	Domain string
+	// BasePath is the URL prefix the whole UI is served under ("" = the
+	// site root, e.g. "/sosna"). It lets one host share several services
+	// behind a reverse proxy: the proxy forwards the prefixed paths
+	// unchanged and this instance strips the prefix itself. Every URL the
+	// application emits — links, scripts, redirects, cookies and the
+	// deep links in notifications — carries the prefix.
+	BasePath string
 	// OfflineMode is the startup state of the offline switch (an admin
 	// toggles the same switch at runtime on the admin Config page). When
 	// on, every internet-backed source and action is suspended and the
@@ -895,6 +902,7 @@ type fileWeb struct {
 	About           string       `yaml:"about"`
 	Disclaimer      string       `yaml:"disclaimer"`
 	Domain          string       `yaml:"domain"`
+	BasePath        string       `yaml:"base_path"`
 	OfflineMode     bool         `yaml:"offline_mode"`
 	TilesDir        string       `yaml:"tiles_dir"`
 	ForceLocalTiles bool         `yaml:"force_local_tiles"`
@@ -1292,6 +1300,7 @@ func (f fileConfig) toConfig() Config {
 		cfg.Web.About = strings.TrimSpace(f.Web.About)
 		cfg.Web.Disclaimer = strings.TrimSpace(f.Web.Disclaimer)
 		cfg.Web.Domain = strings.TrimSuffix(strings.TrimSpace(f.Web.Domain), "/")
+		cfg.Web.BasePath = normalizeBasePath(f.Web.BasePath)
 		cfg.Web.OfflineMode = f.Web.OfflineMode
 		cfg.Web.TilesDir = strings.TrimSpace(f.Web.TilesDir)
 		cfg.Web.ForceLocalTiles = f.Web.ForceLocalTiles
@@ -1734,6 +1743,10 @@ func (c Config) Validate() error {
 				strings.Join(i18n.Codes(), ", "), c.Web.SystemLanguage)
 		}
 	}
+	if !validBasePath(c.Web.BasePath) {
+		return fmt.Errorf("web.base_path must be a plain URL path prefix like %q, got %q",
+			"/sosna", c.Web.BasePath)
+	}
 	for i, a := range c.Actions {
 		if !pluginIDPattern.MatchString(a.ID) {
 			return fmt.Errorf("actions[%d].id %q must match %s (lowercase slug; plugin IDs are durable identities)", i, a.ID, pluginIDPattern)
@@ -1947,4 +1960,43 @@ func normalizeNTPServer(server string) string {
 		return server
 	}
 	return net.JoinHostPort(server, "123")
+}
+
+// normalizeBasePath reduces a configured URL prefix to its canonical form
+// ("sosna/" -> "/sosna"); an empty prefix or a bare "/" means the site root.
+func normalizeBasePath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	for len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	if p == "/" {
+		return ""
+	}
+	return p
+}
+
+// validBasePath reports whether a normalized prefix can be spliced into every
+// generated URL: plain path segments, no query, fragment, wildcard or
+// traversal.
+func validBasePath(p string) bool {
+	if p == "" {
+		return true
+	}
+	for _, seg := range strings.Split(strings.TrimPrefix(p, "/"), "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+		for _, r := range seg {
+			switch {
+			case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+				r == '-', r == '_', r == '.', r == '~':
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }

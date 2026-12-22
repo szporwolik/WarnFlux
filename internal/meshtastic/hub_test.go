@@ -1312,8 +1312,20 @@ func TestHubNoResendOnceDeviceConfirms(t *testing.T) {
 	if len(msgs) != 1 || msgs[0].Status != TxFailed {
 		t.Fatalf("tx = %+v, want one failed row", msgs)
 	}
-	if out := radio.outbound(); len(out) != 1 {
-		t.Fatalf("outbound transmissions = %d, want exactly 1 (no client-side resend)", len(out))
+	if got := textFramesTo(radio, 0xef010203, "only once"); got != 1 {
+		t.Fatalf("text transmissions = %d, want exactly 1 (no client-side resend)", got)
+	}
+	// The unacknowledged delivery additionally makes the station ask the
+	// channel for fresh NodeInfos (a stale peer key is the one cause the radio
+	// cannot report). That ask is the only extra frame — never a second copy
+	// of the text.
+	waitFor(t, "the automatic node info ask", func() bool { return len(radio.outbound()) == 2 })
+	if got := textFramesTo(radio, 0xef010203, "only once"); got != 1 {
+		t.Fatalf("text transmissions after the ask = %d, want still 1", got)
+	}
+	if p := radio.outbound()[1]; p.GetTo() != 0xffffffff ||
+		p.GetDecoded().GetPortnum() != pb.PortNum_NODEINFO_APP || !p.GetDecoded().GetWantResponse() {
+		t.Fatalf("the extra frame is not a broadcast node info ask: %v", p)
 	}
 }
 

@@ -820,3 +820,79 @@ func TestHubNodeInfoRefreshCooldownIsCapped(t *testing.T) {
 		t.Fatalf("the cap was silent; log lines: %s", logs.String())
 	}
 }
+
+// TestHubNoAckAsksForFreshKeysAndRetries pins the autonomous recovery for the
+// one direct-message failure the radio cannot name: the frame went out and the
+// recipient stayed silent, which is exactly what a stale peer key looks like
+// from here (the peer drops the frame without a word). The station asks the
+// channel for fresh NodeInfos on its own — a broadcast ask is channel-encrypted
+// and reaches the peer even with the wrong key — holds the message, and
+// re-sends it once when the fresh announcement lands.
+func TestHubNoAckAsksForFreshKeysAndRetries(t *testing.T) {
+	radio := newTestRadio(t, Config{Enabled: true, Device: "/dev/fake", NodeTTL: time.Hour,
+		AckSettleTimeout: 40 * time.Millisecond})
+	radio.waitConnected(t)
+	rec := &captureRecorder{}
+	radio.hub.SetRecorder(rec)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := radio.hub.SendContactMessage(ctx, fmt.Sprintf("%08x", peerKeyNode), "Cisza", "admin"); err != nil {
+		t.Fatalf("SendContactMessage: %v", err)
+	}
+	dispatchQueueStatus(t, radio, pb.Routing_NONE, 7001)
+	waitFor(t, "the send to be marked sent", func() bool {
+		msgs := rec.messages()
+		return len(msgs) == 1 && msgs[0].Status == TxSent
+	})
+
+	radio.hub.retryPending(time.Now().Add(60 * time.Millisecond))
+	waitFor(t, "the unacknowledged message to settle failed", func() bool {
+		msgs := rec.messages()
+		return len(msgs) == 1 && msgs[0].Status == TxFailed
+	})
+	if got := rec.reasonFor("Cisza"); got != "no_response" {
+		t.Fatalf("reason = %q, want no_response", got)
+	}
+	if waiting := keyWaitCount(radio.hub); waiting != 1 {
+		t.Fatalf("key waits = %d, want the message held for the fresh key", waiting)
+	}
+
+	// One broadcast ask on the station's channel, sent by the hub itself.
+	broadcastAsks := func() int {
+		n := 0
+		for _, p := range radio.outbound() {
+			if p.GetTo() == 0xffffffff && p.GetDecoded().GetPortnum() == pb.PortNum_NODEINFO_APP &&
+				p.GetDecoded().GetWantResponse() {
+				n++
+			}
+		}
+		return n
+	}
+	waitFor(t, "the automatic node info ask", func() bool { return broadcastAsks() == 1 })
+
+	// The peer answers with its key: the held message goes out again, once.
+	dispatchPkt(t, radio, peerNodeInfo(peerKeyNode, "wgr", "wgr", bytes.Repeat([]byte{0x44}, 32)))
+	waitFor(t, "the held message to be re-sent", func() bool { return textFramesTo(radio, peerKeyNode, "Cisza") == 2 })
+
+	// The device acks every client send in order: the broadcast ask, then the
+	// retry. The retry is unacknowledged too — it settles failed again, but
+	// neither re-arms the hold (the key was already tried) nor asks the mesh
+	// again inside the pacing window.
+	dispatchQueueStatus(t, radio, pb.Routing_NONE, 7101)
+	dispatchQueueStatus(t, radio, pb.Routing_NONE, 7102)
+	waitFor(t, "the retried send to be in flight", func() bool {
+		radio.hub.sendMu.Lock()
+		defer radio.hub.sendMu.Unlock()
+		_, ok := radio.hub.pending[7102]
+		return ok
+	})
+	radio.hub.retryPending(time.Now().Add(2 * time.Minute))
+	time.Sleep(200 * time.Millisecond)
+	if got := keyWaitCount(radio.hub); got != 0 {
+		t.Fatalf("key waits = %d, want none once the key was tried", got)
+	}
+	if got := broadcastAsks(); got != 1 {
+		t.Fatalf("node info asks = %d, want the automatic ask paced to one", got)
+	}
+}

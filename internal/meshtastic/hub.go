@@ -1076,6 +1076,12 @@ type Hub struct {
 	// firmware suppresses a reply to the same requester for hours). Nil
 	// until the first refusal that needs a key refresh.
 	nodeInfoAsked map[uint32]time.Time
+	// autoKeyRefreshAt is when the hub last asked the channel for fresh
+	// NodeInfos on its own — the answer to a direct message that got no
+	// acknowledgment (see refreshPeerKeysAfterNoAck). Zero = never.
+	autoKeyRefreshAt time.Time
+	// autoKeyRefreshEvery overrides the automatic refresh pacing (tests).
+	autoKeyRefreshEvery time.Duration
 
 	// keyRetries holds the direct messages refused for a missing peer key,
 	// per peer and oldest first: the NodeInfo refresh is already on its way
@@ -3617,6 +3623,59 @@ func (h *Hub) RefreshPeerKeys(ctx context.Context, channelIdx int) error {
 	}
 }
 
+// autoKeyRefreshGap paces the automatic peer-key refresh (see
+// refreshPeerKeysAfterNoAck): the broadcast ask makes every node in range
+// answer with its NodeInfo, so a mesh full of silent peers must not turn the
+// station into a NodeInfo requester.
+const autoKeyRefreshGap = 15 * time.Minute
+
+// refreshPeerKeysAfterNoAck asks the station's channel for fresh NodeInfos on
+// its own initiative, after a direct message got no acknowledgment. That
+// verdict is the one DM failure the radio cannot explain: a peer whose cached
+// public key went stale drops the frame without a word, and asking that peer
+// directly would use the very key that is wrong. A broadcast ask is
+// channel-encrypted, so it reaches the peer anyway; the NodeInfos it brings
+// refresh the keys and release the messages held by awaitPeerKey.
+//
+// The pacing is the hub's: one automatic ask per autoKeyRefreshGap, however
+// many silent recipients report in the meantime.
+func (h *Hub) refreshPeerKeysAfterNoAck() {
+	gap := h.autoKeyRefreshEvery
+	if gap <= 0 {
+		gap = autoKeyRefreshGap
+	}
+	now := h.clock()
+	h.mu.Lock()
+	if !h.autoKeyRefreshAt.IsZero() && now.Sub(h.autoKeyRefreshAt) < gap {
+		h.mu.Unlock()
+		return
+	}
+	channel := h.cfg.EmcomChannel
+	if channel < 0 || channel > 7 {
+		channel = 0
+	}
+	h.autoKeyRefreshAt = now
+	h.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), linkSendWait+5*time.Second)
+	defer cancel()
+	if err := h.RefreshPeerKeys(ctx, channel); err != nil {
+		// The ask never left: the pacing mark must not swallow the next one.
+		h.mu.Lock()
+		if h.autoKeyRefreshAt.Equal(now) {
+			h.autoKeyRefreshAt = time.Time{}
+		}
+		h.mu.Unlock()
+		if h.logger != nil {
+			h.logger.Warn("meshtastic: automatic node info refresh failed", "channel", channel, "error", err)
+		}
+		return
+	}
+	if h.logger != nil {
+		h.logger.Info("meshtastic: asked the channel for fresh node info after an unacknowledged direct message",
+			"channel", channel)
+	}
+}
+
 // pairByRoutingLocked recovers the send behind a ROUTING_APP frame whose
 // request id we could not match (firmwares that never announce the id):
 // a self-addressed frame confirms a device-originated transmit (the
@@ -4152,6 +4211,7 @@ func (h *Hub) retryPending(now time.Time) {
 	}
 	h.sendMu.Lock()
 	var due []*pendingSend
+	var noAck []*pendingSend
 	for id, ps := range h.pending {
 		if !ps.wantAck || ps.status != TxSent || now.Sub(ps.lastTry) < h.cfg.AckSettleTimeout {
 			continue
@@ -4167,6 +4227,13 @@ func (h *Hub) retryPending(now time.Time) {
 				"id", ps.id, "to", fmt.Sprintf("%08x", ps.to), "waited", now.Sub(ps.lastTry).Round(time.Second))
 		}
 		h.markStatusLocked(ps, TxFailed)
+		// A recipient that stays silent may simply be unable to decrypt the
+		// frame: a stale peer key makes it drop the message without any
+		// error our radio could report. Remember what failed so the fresh
+		// NodeInfo the channel is asked for below can send it again.
+		if !ps.probe && ps.wantAck && ps.text != "" {
+			noAck = append(noAck, ps)
+		}
 	}
 	// Unpaired direct messages whose id never arrived (the device may
 	// have been busy) are retransmitted.
@@ -4232,6 +4299,20 @@ func (h *Hub) retryPending(now time.Time) {
 			h.retryLater = append(later, h.retryLater...)
 		}
 		h.sendMu.Unlock()
+	}
+	if len(noAck) > 0 {
+		// A direct message the recipient never acknowledged is the one
+		// failure the radio cannot explain: the peer's cached public key may
+		// be stale, the peer drops the frame without a word and nothing on
+		// the acknowledgment path ever reports a key problem. Hold the
+		// message (the NodeInfo that lands next re-sends it once, with the
+		// refreshed key) and ask the channel for fresh NodeInfos — a
+		// broadcast ask is channel-encrypted, so it reaches the peer even
+		// when the direct-message key is wrong.
+		for _, ps := range noAck {
+			h.awaitPeerKey(ps)
+		}
+		go h.refreshPeerKeysAfterNoAck()
 	}
 }
 

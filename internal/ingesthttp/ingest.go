@@ -43,6 +43,7 @@ import (
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 
 	"github.com/szporwolik/WarnFlux/internal/config"
+	"github.com/szporwolik/WarnFlux/internal/core"
 	"github.com/szporwolik/WarnFlux/internal/dispatch"
 	"github.com/szporwolik/WarnFlux/internal/mqttpolicy"
 	"github.com/szporwolik/WarnFlux/internal/mqttreceiver"
@@ -705,8 +706,10 @@ type builderPayload struct {
 	ExpiresAt   *string  `json:"expires_at,omitempty"`
 	Latitude    *float64 `json:"latitude,omitempty"`
 	Longitude   *float64 `json:"longitude,omitempty"`
-	Areas       []string `json:"areas"`
-	SourceURL   string   `json:"source_url"`
+	// Path is the optional stretch the event covers (two or more points).
+	Path      []core.GeoPoint `json:"path,omitempty"`
+	Areas     []string        `json:"areas"`
+	SourceURL string          `json:"source_url"`
 }
 
 // buildPayload decides between the wire form (a schema_version key is
@@ -775,6 +778,7 @@ func (in *Instance) buildFromBuilder(body []byte) ([]byte, string, error) {
 			ExpiresAt:   b.ExpiresAt,
 			Latitude:    b.Latitude,
 			Longitude:   b.Longitude,
+			Path:        b.Path,
 			Areas:       b.Areas,
 			Status:      builderEventStatus(b.Transition),
 			SourceURL:   strings.TrimSpace(b.SourceURL),

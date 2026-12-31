@@ -248,6 +248,7 @@ func (in *Ingestor) handleActive(pt ParsedTopic, topic string, payload []byte) {
 		Status:      wh.Event.Status,
 		Latitude:    wh.Event.Latitude,
 		Longitude:   wh.Event.Longitude,
+		Path:        wh.Event.Path,
 		ReceivedAt:  parseTime(wh.Event.ReceivedAt),
 		UpdatedAt:   parseTime(wh.Event.UpdatedAt),
 	}

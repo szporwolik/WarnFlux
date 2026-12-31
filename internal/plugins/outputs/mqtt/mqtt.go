@@ -1010,11 +1010,14 @@ type wireHazardEvent struct {
 	ExpiresAt        *string  `json:"expires_at,omitempty"`
 	Latitude         *float64 `json:"latitude,omitempty"`
 	Longitude        *float64 `json:"longitude,omitempty"`
-	Areas            []string `json:"areas"`
-	Status           string   `json:"status"` // STABLE: active|cancelled|expired
-	SourceURL        string   `json:"source_url"`
-	ReceivedAt       string   `json:"received_at"`
-	UpdatedAt        string   `json:"updated_at"`
+	// Path is the optional stretch the event covers (two or more points):
+	// a road segment a provider localises with coordinates (GDDKiA DATEX).
+	Path       []core.GeoPoint `json:"path,omitempty"`
+	Areas      []string        `json:"areas"`
+	Status     string          `json:"status"` // STABLE: active|cancelled|expired
+	SourceURL  string          `json:"source_url"`
+	ReceivedAt string          `json:"received_at"`
+	UpdatedAt  string          `json:"updated_at"`
 }
 
 // wireStatus is the retained status payload (<topic_prefix>/status).
@@ -1071,6 +1074,7 @@ func wireHazardEventOf(event core.HazardEvent) wireHazardEvent {
 		ExpiresAt:        wireTime(event.ExpiresAt),
 		Latitude:         event.Latitude,
 		Longitude:        event.Longitude,
+		Path:             event.Path,
 		Areas:            event.Areas,
 		Status:           string(event.Status),
 		SourceURL:        event.SourceURL,

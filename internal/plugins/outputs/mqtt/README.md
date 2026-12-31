@@ -32,7 +32,8 @@ WarnFlux restart with an empty broker.
   full key stays inside the payload.
 - Active events are published with the canonical `active_hazard` payload
   (schema version 1, type `active_hazard`, the same hazard event wire
-  block as `/events`).
+  block as `/events`; a road stretch localised by two or more points
+  carries them in the optional `path` array, `{lat, lon}` each).
 - Cancelled/expired events delete the retained topic (zero-length retained
   payload), so late subscribers never see them as active; the transition
   remains available on `/events`.

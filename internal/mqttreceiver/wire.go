@@ -13,6 +13,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/szporwolik/WarnFlux/internal/core"
 	"github.com/szporwolik/WarnFlux/internal/severity"
 )
 
@@ -77,11 +78,14 @@ type HazardPayload struct {
 	ExpiresAt        *string  `json:"expires_at,omitempty"`
 	Latitude         *float64 `json:"latitude,omitempty"`
 	Longitude        *float64 `json:"longitude,omitempty"`
-	Areas            []string `json:"areas"`
-	Status           string   `json:"status"`
-	SourceURL        string   `json:"source_url"`
-	ReceivedAt       string   `json:"received_at"`
-	UpdatedAt        string   `json:"updated_at"`
+	// Path is the optional stretch the event covers (two or more points):
+	// a road segment a provider localises with coordinates (GDDKiA DATEX).
+	Path       []core.GeoPoint `json:"path,omitempty"`
+	Areas      []string        `json:"areas"`
+	Status     string          `json:"status"`
+	SourceURL  string          `json:"source_url"`
+	ReceivedAt string          `json:"received_at"`
+	UpdatedAt  string          `json:"updated_at"`
 }
 
 // ActivePayload is the retained payload on <prefix>/active/<source>/<hash>.

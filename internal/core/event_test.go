@@ -225,12 +225,14 @@ func TestCloneIsDeep(t *testing.T) {
 		Latitude:    &lat,
 		Longitude:   &lon,
 		Areas:       []string{"DE-NW"},
+		Path:        []GeoPoint{{Lat: 50.1, Lon: 19.1}, {Lat: 50.2, Lon: 19.2}},
 	}
 
 	cp := e.Clone()
 	*cp.Latitude = 99
 	*cp.EffectiveAt = cp.EffectiveAt.Add(time.Hour)
 	cp.Areas[0] = "PL-MA"
+	cp.Path[0].Lat = 99
 
 	if *e.Latitude != 50.0 {
 		t.Error("mutating clone changed the original latitude")
@@ -240,6 +242,9 @@ func TestCloneIsDeep(t *testing.T) {
 	}
 	if e.Areas[0] != "DE-NW" {
 		t.Error("mutating clone changed the original areas")
+	}
+	if e.Path[0].Lat != 50.1 {
+		t.Error("mutating clone changed the original path")
 	}
 }
 

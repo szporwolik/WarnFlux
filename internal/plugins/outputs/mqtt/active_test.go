@@ -321,6 +321,45 @@ func TestActivePayloadUsesSharedWireHazardEvent(t *testing.T) {
 	}
 }
 
+// TestWireHazardEventCarriesPath: a hazard stretch (the GDDKiA DATEX road
+// segment) rides in every wire block — /events, the retained active topic
+// and the active-list — so a consumer can draw the line without a second
+// feed.
+func TestWireHazardEventCarriesPath(t *testing.T) {
+	fc := &fakeClient{}
+	o := newTestOutput(fc)
+	ev := activeEvent()
+	ev.Path = []core.GeoPoint{{Lat: 50.015, Lon: 20.062}, {Lat: 50.016, Lon: 20.063}}
+	if err := o.Handle(context.Background(), core.EventChange{ID: 1, Type: core.ChangeNew, Event: ev}); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	pubs := fc.snapshot()
+	if len(pubs) != 3 {
+		t.Fatalf("publishes = %d, want 3 (events + active + list)", len(pubs))
+	}
+	var evt wireEvent
+	if err := json.Unmarshal(pubs[0].payload, &evt); err != nil {
+		t.Fatalf("events payload: %v", err)
+	}
+	if len(evt.Event.Path) != 2 || evt.Event.Path[0].Lat != 50.015 || evt.Event.Path[1].Lon != 20.063 {
+		t.Errorf("/events path = %+v", evt.Event.Path)
+	}
+	var active wireActiveHazard
+	if err := json.Unmarshal(pubs[1].payload, &active); err != nil {
+		t.Fatalf("active payload: %v", err)
+	}
+	if len(active.Event.Path) != 2 {
+		t.Errorf("active path = %+v", active.Event.Path)
+	}
+	var list wireActiveList
+	if err := json.Unmarshal(pubs[2].payload, &list); err != nil {
+		t.Fatalf("list payload: %v", err)
+	}
+	if len(list.Events) != 1 || len(list.Events[0].Event.Path) != 2 {
+		t.Errorf("active-list path = %+v", list.Events)
+	}
+}
+
 // TestHandlePublishesEventsThenActiveRetained: NEW active publishes /events
 // (retain=false) first, then the retained active payload, on the stable
 // sha256 topic.

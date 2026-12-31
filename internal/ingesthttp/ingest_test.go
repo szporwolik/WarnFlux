@@ -288,6 +288,30 @@ func TestBuilderDeduplicatesIdenticalPosts(t *testing.T) {
 	}
 }
 
+// TestBuilderPathCarriedToWire: the stretch (path) accepted in the builder
+// form rides into the canonical wire payload, so road segments survive the
+// HTTP ingest path too.
+func TestBuilderPathCarriedToWire(t *testing.T) {
+	pub := &fakePublisher{connected: true}
+	inst := testInstance(t, pub)
+	inst.SetOutbox(&fakeOutbox{})
+
+	rec := postAndSync(t, inst, `{"severity":"minor","headline":"S7c · km 2.4","event":"MaintenanceWorks","latitude":50.01581,"longitude":20.061697,"path":[{"lat":50.01304,"lon":20.062786},{"lat":50.016575,"lon":20.061636}]}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("builder post = %d, want 202 (body %s)", rec.Code, rec.Body.String())
+	}
+	if len(pub.published) != 2 {
+		t.Fatalf("published %d messages, want 2 (events journal + active view)", len(pub.published))
+	}
+	var we mqttreceiver.EventPayload
+	if err := json.Unmarshal([]byte(pub.published[0].payload), &we); err != nil {
+		t.Fatalf("published payload is not valid wire JSON: %v", err)
+	}
+	if len(we.Event.Path) != 2 || we.Event.Path[1].Lat != 50.016575 {
+		t.Errorf("path = %+v, want the two stretch points", we.Event.Path)
+	}
+}
+
 // TestBuilderStampsLifecycleIdentity pins the reported P1 at the wire
 // level: builder events carry the persistent instance UUID and a
 // strictly increasing version (change id), so the routing engine can

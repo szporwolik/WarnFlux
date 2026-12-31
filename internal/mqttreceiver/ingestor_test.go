@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/szporwolik/WarnFlux/internal/core"
 	"github.com/szporwolik/WarnFlux/internal/dispatch"
 	"github.com/szporwolik/WarnFlux/internal/dispatch/state"
 )
@@ -138,6 +139,33 @@ func TestActivePastExpiryDropped(t *testing.T) {
 	env.ingestor.HandleMessage(nil, &testMessage{topic: topic, payload: payload, retained: true})
 	if got := len(env.state.Snapshot().Hazards); got != 0 {
 		t.Fatalf("hazards = %d, want 0 (a document past its expires_at must never be mirrored)", got)
+	}
+}
+
+// TestActiveHazardCarriesPath: the retained active document's stretch (the
+// GDDKiA road segment) is mirrored into the state so the map draws the line.
+func TestActiveHazardCarriesPath(t *testing.T) {
+	env := newIngestorEnv(t, "local", true, nil)
+	key := "gddkia-datex:A"
+	topic := "warnflux/active/gddkia-datex/" + TopicHash(key)
+
+	var ap ActivePayload
+	if err := json.Unmarshal(mustActivePayload(t, key, "gddkia-datex", "A", "minor"), &ap); err != nil {
+		t.Fatal(err)
+	}
+	ap.Event.Path = []core.GeoPoint{{Lat: 50.015, Lon: 20.062}, {Lat: 50.016, Lon: 20.063}}
+	payload, err := json.Marshal(ap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.ingestor.HandleMessage(nil, &testMessage{topic: topic, payload: payload, retained: true})
+
+	snap := env.state.Snapshot()
+	if len(snap.Hazards) != 1 {
+		t.Fatalf("hazards = %d, want 1", len(snap.Hazards))
+	}
+	if len(snap.Hazards[0].Path) != 2 || snap.Hazards[0].Path[0].Lon != 20.062 {
+		t.Errorf("path = %+v, want the two stretch points", snap.Hazards[0].Path)
 	}
 }
 

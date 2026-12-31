@@ -437,6 +437,7 @@ func (e HazardEvent) Clone() HazardEvent {
 		cp.Longitude = &v
 	}
 	cp.Areas = append([]string(nil), e.Areas...)
+	cp.Path = append([]GeoPoint(nil), e.Path...)
 	return cp
 }
 

@@ -26,7 +26,9 @@ provider's documentation). The plugin uses three operations:
   not in force, `1..3` = first/second/third degree) and a UTC window per
   phenomenon. The answer is a COMPLETE snapshot for that point, so a warning
   the provider withdraws early is cancelled instead of hanging until its
-  window ends.
+  window ends. Windows arrive as `YYYY-MM-DD HH:MM:SS`; since January 2027
+  the live feed omits the seconds (`YYYY-MM-DD HH:MM`) and both layouts are
+  accepted.
 - `szukaj_burzy` — lightning discharges around a point within a radius
   (default 25 km) over a rolling 10/15/20 minute window: how many, how far
   the nearest one was and from which direction.

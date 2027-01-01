@@ -507,6 +507,7 @@ func (s *Server) routes(static http.Handler) {
 	s.mux.HandleFunc("GET /api/aprs/stations", s.handleAPRSStations)
 	s.mux.HandleFunc("GET /api/meshtastic/stations", s.handleMeshtasticStations)
 	s.mux.HandleFunc("GET /api/events", s.handleEventsMap)
+	s.mux.HandleFunc("GET /api/geo/teryt", s.handleTerytGeo)
 	s.mux.HandleFunc("GET /api/weather", s.handleWeather)
 	s.mux.HandleFunc("GET /api/aircraft", s.handleAircraft)
 	s.mux.HandleFunc("GET /api/airquality", s.handleAirQuality)

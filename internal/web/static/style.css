@@ -2865,6 +2865,56 @@ a.group-chip:hover { border-color: var(--focus); color: var(--accent); }
   cursor: pointer;
 }
 [data-theme="light"] .wf-pin-chip { background: rgba(255, 255, 255, 0.92); color: #263238; }
+/* Warning-area label: a pill anchored at the unit's label point. The inner
+   span centres itself over the zero-size marker with a transform — the
+   marker element itself stays untouched because Leaflet owns its
+   transform. */
+.wf-area-label-wrap { background: none; border: none; }
+.wf-area-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 240px;
+  padding: 2px 9px 2px 7px;
+  border-radius: 999px;
+  background: rgba(14, 22, 30, 0.82);
+  border: 1.5px solid var(--wf-bg, #ff9800);
+  color: #f4f7fa;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+.wf-area-label > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wf-area-label svg { width: 13px; height: 13px; flex: none; }
+[data-theme="light"] .wf-area-label { background: rgba(255, 255, 255, 0.94); color: #1f2933; }
+/* Unit popup: the active warnings covering the clicked TERYT unit. */
+.wf-teryt-head { font-size: 0.74rem; font-weight: 600; opacity: 0.8; margin-bottom: 0.25rem; }
+.wf-teryt-list { display: flex; flex-direction: column; gap: 0.3rem; }
+.wf-teryt-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wf-teryt-row:hover { border-color: var(--brand); }
+.wf-teryt-row .sev { flex: none; }
+.wf-teryt-row-main { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.wf-teryt-row-main strong { font-size: 0.82rem; }
 .wf-pophint { cursor: pointer; padding: 2px 0; line-height: 1.35; }
 .wf-pophint:hover { color: var(--brand); }
 .leaflet-popup-content .muted { opacity: 0.75; font-size: 0.85em; }

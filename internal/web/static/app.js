@@ -123,6 +123,8 @@
   var I18N = {
     en: {
       "map.layer.hazards": "Messages",
+      "map.layer.areas": "Warning areas",
+      "map.area.warnings": "Warnings in this area:",
       "sev.minor": "Minor",
       "sev.moderate": "Moderate",
       "sev.severe": "Severe",
@@ -277,6 +279,8 @@
     },
     pl: {
       "map.layer.hazards": "Komunikaty",
+      "map.layer.areas": "Obszary ostrzeżeń",
+      "map.area.warnings": "Ostrzeżenia na tym obszarze:",
       "sev.minor": "Drobne",
       "sev.moderate": "Umiarkowane",
       "sev.severe": "Poważne",
@@ -1043,6 +1047,7 @@
   var stationLayer = null;
   var meshLayer = null;
   var hazardLayer = null;
+  var areaLayer = null;
   var weatherLayer = null;
   var aircraftLayer = null;
   var aqLayer = null;
@@ -1056,6 +1061,13 @@
   var lastHazards = [];
   var lastMeshNodes = [];
   var lastMeshNoPos = [];
+  // TERYT warning-area outlines fetched on demand from /api/geo/teryt:
+  // code -> unit ({name, level, center, area, polygons}) or null when the
+  // station has no outline for that code (cached so it is not asked again).
+  var terytUnits = {};
+  var terytPending = {};
+  // Signature of the hazard set the area layer currently shows.
+  var areaSig = null;
   // Markers indexed by callsign (uppercased), so the report cards can
   // focus the map on a station and open its popup.
   var stationMarkers = {};
@@ -1319,6 +1331,8 @@
     syncBaseLayer();
     stationLayer = L.layerGroup().addTo(map);
     meshLayer = L.layerGroup().addTo(map);
+    // Warning areas first so the hazard pins and lines stay on top.
+    areaLayer = L.layerGroup().addTo(map);
     hazardLayer = L.layerGroup().addTo(map);
     weatherLayer = L.layerGroup().addTo(map);
     // Aircraft start hidden: the layer exists and refreshes, but the
@@ -1376,12 +1390,23 @@
     // Deep links from email/Discord (/message/<key>): switch to the map
     // tab, center on the hazard marker and open its popup.
     window.__wfShowHazard = function (eventKey) {
-      if (!map || !hazardLayer) { return false; }
+      if (!map) { return false; }
       var marker = null;
-      hazardLayer.eachLayer(function (m) {
-        if (m._hzEventKey === eventKey) { marker = m; }
+      [hazardLayer, areaLayer].forEach(function (layer) {
+        if (!layer) { return; }
+        layer.eachLayer(function (m) {
+          if (m._hzEventKey === eventKey && typeof m.getLatLng === "function") { marker = m; }
+        });
       });
       if (!marker) { return false; }
+      // A label on a toggled-off areas layer must bring its layer back,
+      // the same way focusMarker does for a stashed pin.
+      if (marker._wfGroup && !map.hasLayer(marker._wfGroup) && layerToBtn[marker._wfGroup]) {
+        map.addLayer(marker._wfGroup);
+        layerToBtn[marker._wfGroup].classList.add("active");
+        layerToBtn[marker._wfGroup].setAttribute("aria-pressed", "true");
+      }
+      if (!marker._map && marker._wfGroup) { marker.addTo(marker._wfGroup); }
       var tab = document.querySelector('.home-tab[data-tab="tab-radio"]');
       if (tab) { tab.click(); }
       window.setTimeout(function () {
@@ -2091,6 +2116,49 @@
       " " + pad2(t.getHours()) + ":" + pad2(t.getMinutes());
   }
 
+  // hazardRank orders severities: lower is more severe (the same scale as
+  // the server's severity.Rank).
+  function hazardRank(sev) {
+    var r = { extreme: 0, severe: 1, moderate: 2, minor: 3, informational: 4, unknown: 5 };
+    var v = r[String(sev || "").toLowerCase()];
+    return v == null ? 6 : v;
+  }
+
+  // sevClassOf maps a severity onto the badge classes style.css ships
+  // (informational and non-canonical strings use the neutral "unknown").
+  function sevClassOf(sev) {
+    var s = String(sev || "").toLowerCase();
+    return (s === "minor" || s === "moderate" || s === "severe" || s === "extreme") ? s : "unknown";
+  }
+
+  // hazardPopup builds the shared popup of one hazard (pins, road
+  // stretches and the area labels use the same card).
+  function hazardPopup(e) {
+    var body = "";
+    if (e.description) {
+      body += esc(e.description).replace(/\n/g, "<br>");
+    }
+    if (e.effective_at || e.expires_at) {
+      var when = [];
+      if (e.effective_at) { when.push(tr("map.from") + " " + fmtLocalDate(e.effective_at)); }
+      if (e.expires_at) { when.push(tr("map.to") + " " + fmtLocalDate(e.expires_at)); }
+      body += "<br><span class=\"muted\">" + when.join(" · ") + "</span>";
+    }
+    body += "<br><span class=\"muted\">" + tr("warnings.source") + " " + esc(e.source) + "</span>";
+    if (e.msg_id) {
+      body += "<br><span class=\"muted\">" + tr("popup.message_id") + " <span class=\"msgid\">" + esc(e.msg_id) + "</span></span>";
+    }
+    // Severity-colored badge + banner, the same visual system as every
+    // other map pin.
+    return wfPopup({
+      color: HAZARD_COLORS[e.severity] || HAZARD_COLORS.unknown,
+      icon: BADGE_GLYPHS.warning,
+      title: esc(e.headline || e.event),
+      value: esc(sevLabel(e.severity)),
+      body: body
+    });
+  }
+
   function refreshHazards() {
     fetch("/api/events")
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -2103,7 +2171,8 @@
         lastHazards = (data && data.events) || [];
         lastHazards.forEach(function (e) {
           // A DATEX-style stretch arrives as a polyline; a point hazard as a
-          // single marker. Either way the popup is built once.
+          // single marker; a TERYT warning has neither and is drawn by the
+          // area layer (renderAreas) from its area codes.
           var pts = [];
           if (Object.prototype.toString.call(e.path) === "[object Array]") {
             e.path.forEach(function (pt) {
@@ -2119,29 +2188,7 @@
           if (!hasPoint && pts.length < 2) {
             return;
           }
-          var body = "";
-          if (e.description) {
-            body += esc(e.description).replace(/\n/g, "<br>");
-          }
-          if (e.effective_at || e.expires_at) {
-            var when = [];
-            if (e.effective_at) { when.push(tr("map.from") + " " + fmtLocalDate(e.effective_at)); }
-            if (e.expires_at) { when.push(tr("map.to") + " " + fmtLocalDate(e.expires_at)); }
-            body += "<br><span class=\"muted\">" + when.join(" · ") + "</span>";
-          }
-          body += "<br><span class=\"muted\">" + tr("warnings.source") + " " + esc(e.source) + "</span>";
-          if (e.msg_id) {
-            body += "<br><span class=\"muted\">" + tr("popup.message_id") + " <span class=\"msgid\">" + esc(e.msg_id) + "</span></span>";
-          }
-          // Severity-colored badge + banner, the same visual system as
-          // every other map pin.
-          var popup = wfPopup({
-            color: HAZARD_COLORS[e.severity] || HAZARD_COLORS.unknown,
-            icon: BADGE_GLYPHS.warning,
-            title: esc(e.headline || e.event),
-            value: esc(sevLabel(e.severity)),
-            body: body
-          });
+          var popup = hazardPopup(e);
           var icon = hazardIcon(e.severity);
           var m = null;
           if (pts.length > 1) {
@@ -2176,10 +2223,292 @@
             });
           }
         });
+        renderAreas();
         computeBounds();
         reconcilePins();
       })
       .catch(function () { /* transient — next poll retries */ });
+  }
+
+  // ---- TERYT warning areas ----
+  // Warnings that carry TERYT codes (IMGW meteo poviats, the local gminas)
+  // are drawn as light polygons built from the PRG outlines embedded in the
+  // station. The outlines are fetched only for the codes the hazards name
+  // and cached for the page lifetime; a code the station cannot resolve
+  // caches as null so it is never asked again. A unit's fill takes the
+  // worst severity among the warnings covering it, every warning keeps a
+  // label pill at its anchor unit, and clicking a unit lists its warnings.
+
+  function areasSignature(hazards) {
+    var parts = [];
+    hazards.forEach(function (e) {
+      if (!e || !e.teryt || !e.teryt.length) { return; }
+      parts.push(e.event_key + "|" + (e.severity || "") + "|" + (e.updated_at || "") + "|" +
+        (e.headline || e.event || "") + "|" + e.teryt.join(","));
+    });
+    parts.sort();
+    return parts.join(";");
+  }
+
+  function areaCodesOf(hazards) {
+    var seen = {};
+    var codes = [];
+    hazards.forEach(function (e) {
+      if (!e || !e.teryt || !e.teryt.length) { return; }
+      e.teryt.forEach(function (c) {
+        if (!seen[c]) { seen[c] = true; codes.push(c); }
+      });
+    });
+    codes.sort();
+    return codes;
+  }
+
+  function hasTerytUnit(code) {
+    return Object.prototype.hasOwnProperty.call(terytUnits, code);
+  }
+
+  function fetchTerytUnits(codes, done) {
+    codes.forEach(function (c) { terytPending[c] = true; });
+    fetch("/api/geo/teryt?codes=" + encodeURIComponent(codes.join(",")))
+      .then(function (r) { if (!r.ok) { throw new Error("geo " + r.status); } return r.json(); })
+      .then(function (data) {
+        var units = (data && data.units) || {};
+        codes.forEach(function (c) {
+          terytUnits[c] = units[c] || null;
+          delete terytPending[c];
+        });
+        done();
+      })
+      .catch(function () {
+        codes.forEach(function (c) { delete terytPending[c]; });
+        // Transient failure: the next 5 s poll retries and the layer
+        // keeps what it had drawn before.
+      });
+  }
+
+  // terytLatLngs converts the stored GeoJSON order (polygons → rings →
+  // [lon, lat]) into Leaflet's [lat, lon] nesting.
+  function terytLatLngs(polygons) {
+    var out = [];
+    (polygons || []).forEach(function (poly) {
+      var rings = [];
+      (poly || []).forEach(function (ring) {
+        var r = [];
+        (ring || []).forEach(function (pt) {
+          if (pt && pt.length >= 2 && typeof pt[0] === "number" && typeof pt[1] === "number") {
+            r.push([pt[1], pt[0]]);
+          }
+        });
+        if (r.length >= 3) { rings.push(r); }
+      });
+      if (rings.length) { out.push(rings); }
+    });
+    return out;
+  }
+
+  // inRing is a ray-casting test on one [lon, lat] ring; unitContains
+  // honours holes the same way the server-side resolver does.
+  function inRing(ring, la, lo) {
+    if (!ring || ring.length < 3) { return false; }
+    var inside = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      var xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+      if ((yi > la) !== (yj > la) && lo < (xj - xi) * (la - yi) / (yj - yi) + xi) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  function unitContains(u, la, lo) {
+    var polys = (u && u.polygons) || [];
+    for (var i = 0; i < polys.length; i++) {
+      var poly = polys[i];
+      if (!poly || !poly.length || !inRing(poly[0], la, lo)) { continue; }
+      var hole = false;
+      for (var h = 1; h < poly.length; h++) {
+        if (inRing(poly[h], la, lo)) { hole = true; break; }
+      }
+      if (!hole) { return true; }
+    }
+    return false;
+  }
+
+  // areaAnchor picks the unit that labels a warning: the unit holding the
+  // operational-area centre (data-lat/lon) wins, then the unit nearest to
+  // it, so a warning covering half the country keeps its label near our
+  // area; the largest unit is only the last resort.
+  function areaAnchor(codes) {
+    var inside = null, insideArea = -1;
+    var nearest = null, nearestDist = Infinity;
+    var largest = null, largestArea = -1;
+    var cosArea = Math.cos(lat * Math.PI / 180);
+    codes.forEach(function (code) {
+      var u = terytUnits[code];
+      if (!u || !u.center) { return; }
+      var a = u.area || 0;
+      if (a > largestArea) { largest = u; largestArea = a; }
+      if (unitContains(u, lat, lon)) {
+        if (a > insideArea) { inside = u; insideArea = a; }
+        return;
+      }
+      var dLat = u.center.lat - lat;
+      var dLon = (u.center.lon - lon) * cosArea;
+      var d = dLat * dLat + dLon * dLon;
+      if (d < nearestDist) { nearest = u; nearestDist = d; }
+    });
+    return inside || nearest || largest;
+  }
+
+  function unitWarningsHTML(list) {
+    var rows = list.map(function (e) {
+      var meta = [];
+      if (e.expires_at) { meta.push(tr("popup.valid_until") + " " + fmtLocalDate(e.expires_at)); }
+      if (e.msg_id) { meta.push('<span class="msgid">' + esc(e.msg_id) + "</span>"); }
+      return '<button type="button" class="wf-teryt-row" data-hz-key="' + esc(e.event_key) + '">' +
+        '<span class="sev sev-' + sevClassOf(e.severity) + '">' + esc(sevLabel(e.severity)) + "</span>" +
+        '<span class="wf-teryt-row-main"><strong>' + esc(e.headline || e.event || "") + "</strong>" +
+        (meta.length ? '<span class="muted">' + meta.join(" · ") + "</span>" : "") +
+        "</span></button>";
+    }).join("");
+    return '<div class="wf-teryt-head">' + esc(tr("map.area.warnings")) + "</div>" +
+      '<div class="wf-teryt-list">' + rows + "</div>";
+  }
+
+  function unitPopup(unit, code, list) {
+    var worst = list[0];
+    return wfPopup({
+      color: HAZARD_COLORS[worst.severity] || HAZARD_COLORS.unknown,
+      icon: BADGE_GLYPHS.warning,
+      title: esc(unit.name),
+      sub: "TERYT " + esc(code),
+      value: esc(sevLabel(worst.severity)),
+      body: unitWarningsHTML(list)
+    });
+  }
+
+  function bySeverity(a, b) {
+    var ra = hazardRank(a.severity), rb = hazardRank(b.severity);
+    if (ra !== rb) { return ra - rb; }
+    return String(a.headline || a.event || "").localeCompare(String(b.headline || b.event || ""));
+  }
+
+  function drawAreas(sig) {
+    areaLayer.clearLayers();
+    areaSig = sig;
+
+    var units = [];
+    var byCode = {};
+    lastHazards.forEach(function (e) {
+      if (!e || !e.teryt || !e.teryt.length) { return; }
+      e.teryt.forEach(function (code) {
+        var u = terytUnits[code];
+        if (!u) { return; }
+        var rec = byCode[code];
+        if (!rec) {
+          rec = byCode[code] = { code: code, unit: u, hazards: [] };
+          units.push(rec);
+        }
+        rec.hazards.push(e);
+      });
+    });
+    // Bigger units first, so small cities and gminas draw on top.
+    units.sort(function (a, b) { return (b.unit.area || 0) - (a.unit.area || 0); });
+
+    units.forEach(function (rec) {
+      var list = rec.hazards.slice().sort(bySeverity);
+      var worst = list[0];
+      var color = HAZARD_COLORS[worst.severity] || HAZARD_COLORS.unknown;
+      var latlngs = terytLatLngs(rec.unit.polygons);
+      if (!latlngs.length) { return; }
+      var poly = L.polygon(latlngs, {
+        color: color, weight: 1.5, opacity: 0.35,
+        fillColor: color, fillOpacity: 0.12,
+        interactive: true, smoothFactor: 1.5, className: "wf-area-poly"
+      });
+      var tip = rec.unit.name + " · " + list.map(function (e) {
+        return e.headline || e.event || "";
+      }).join(" / ");
+      poly.bindTooltip(esc(tip), { sticky: true, direction: "top" });
+      poly.bindPopup(unitPopup(rec.unit, rec.code, list), { maxWidth: 320 });
+      poly.on("popupopen", function (ev) {
+        var el = ev.popup.getElement();
+        if (!el) { return; }
+        el.querySelectorAll(".wf-teryt-row").forEach(function (row) {
+          row.addEventListener("click", function () {
+            var key = row.getAttribute("data-hz-key");
+            if (key && typeof window.__wfShowHazard === "function") { window.__wfShowHazard(key); }
+          });
+        });
+      });
+      poly.on("mouseover", function () {
+        poly.setStyle({ opacity: 0.85, weight: 2, fillOpacity: 0.2 });
+      });
+      poly.on("mouseout", function () {
+        poly.setStyle({ opacity: 0.35, weight: 1.5, fillOpacity: 0.12 });
+      });
+      poly._wfGroup = areaLayer;
+      areaLayer.addLayer(poly);
+    });
+
+    // One label pill per warning at its anchor unit's centre; warnings
+    // sharing an anchor stack vertically so none covers another.
+    var anchors = {};
+    lastHazards.forEach(function (e) {
+      if (!e || !e.teryt || !e.teryt.length) { return; }
+      var known = e.teryt.filter(function (c) { return !!terytUnits[c]; });
+      if (!known.length) { return; }
+      var u = areaAnchor(known);
+      if (!u || !u.center) { return; }
+      var key = u.center.lat.toFixed(4) + "," + u.center.lon.toFixed(4);
+      var slot = anchors[key] || (anchors[key] = { unit: u, items: [] });
+      slot.items.push(e);
+    });
+    Object.keys(anchors).forEach(function (key) {
+      var slot = anchors[key];
+      slot.items.sort(bySeverity);
+      slot.items.forEach(function (e, i) {
+        var color = HAZARD_COLORS[e.severity] || HAZARD_COLORS.unknown;
+        var label = e.headline || e.event || "";
+        var marker = L.marker([slot.unit.center.lat, slot.unit.center.lon], {
+          icon: L.divIcon({
+            className: "wf-area-label-wrap",
+            iconSize: [0, 0],
+            iconAnchor: [0, 0],
+            html: '<span class="wf-area-label" style="--wf-bg:' + color + ';top:' + (-i * 26) + 'px">' +
+              BADGE_GLYPHS.warning + "<span>" + esc(label) + "</span></span>"
+          }),
+          riseOnHover: true,
+          zIndexOffset: 250
+        });
+        marker.bindTooltip(esc(label), { direction: "top" });
+        marker.bindPopup(hazardPopup(e), { maxWidth: 320 });
+        marker._hzEventKey = e.event_key;
+        marker._wfGroup = areaLayer;
+        areaLayer.addLayer(marker);
+      });
+    });
+  }
+
+  function renderAreas() {
+    if (!areaLayer || !map) { return; }
+    var sig = areasSignature(lastHazards);
+    if (sig === areaSig) { return; }
+    var codes = areaCodesOf(lastHazards);
+    if (!codes.length) {
+      areaLayer.clearLayers();
+      areaSig = sig;
+      return;
+    }
+    var missing = codes.filter(function (c) { return !hasTerytUnit(c) && !terytPending[c]; });
+    if (missing.length) {
+      fetchTerytUnits(missing, renderAreas);
+      return;
+    }
+    for (var i = 0; i < codes.length; i++) {
+      if (!hasTerytUnit(codes[i])) { return; } // a request is in flight; its callback redraws
+    }
+    drawAreas(sig);
   }
 
   // ---- merged weather layer (one map for stations, hazards and weather) ----
@@ -2996,6 +3325,7 @@
   // the Leaflet zoom control stays untouched at the top-left.
   var MAP_CTRL_ICONS = {
     hazards: '<path d="M12 3l9 16H3z"/><path d="M12 10v4"/><path d="M12 17h.01"/>',
+    areas: '<path d="M12 3l8 6-3 10H7L4 9z"/>',
     weather: '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>',
     radar: '<circle cx="12" cy="12" r="8"/><path d="M12 12V4"/><path d="M12 12l6-3.5"/>',
     airquality: '<path d="M3 8h9a3 3 0 1 0-3-3"/><path d="M3 12h13a3 3 0 1 1-3 3"/><path d="M3 16h7a2 2 0 1 1-2 2"/>',
@@ -3003,6 +3333,7 @@
   };
   var MAP_CTRL_COLORS = {
     hazards: "#d32f2f",
+    areas: "#ef6c00",
     stations: "#1565c0",
     meshtastic: "#8e24aa",
     weather: "#00897b",
@@ -3091,6 +3422,7 @@
   var radarOn = true;
   var LAYER_DEFS = [
     ["hazards", tr("map.layer.hazards"), function () { return hazardLayer; }],
+    ["areas", tr("map.layer.areas"), function () { return areaLayer; }],
     ["stations", tr("map.layer.stations"), function () { return stationLayer; }],
     ["meshtastic", tr("map.layer.meshtastic"), function () { return meshLayer; }],
     ["weather", tr("map.layer.weather"), function () { return weatherLayer; }],
@@ -3109,6 +3441,7 @@
   // button without flipping switches (the radar def[2] toggles state).
   var LAYER_GETTERS = {
     hazards: function () { return hazardLayer; },
+    areas: function () { return areaLayer; },
     stations: function () { return stationLayer; },
     meshtastic: function () { return meshLayer; },
     weather: function () { return weatherLayer; },

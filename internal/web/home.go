@@ -175,21 +175,25 @@ type publicChannelView struct {
 // mapEventView is the public JSON shape of one geo-located active hazard
 // served to the home map (/api/events).
 type mapEventView struct {
-	EventKey    string  `json:"event_key"`
-	MsgID       string  `json:"msg_id,omitempty"`
-	Source      string  `json:"source"`
-	Severity    string  `json:"severity"`
-	Headline    string  `json:"headline"`
-	Event       string  `json:"event"`
-	Description string  `json:"description,omitempty"`
-	Latitude    float64 `json:"latitude"`
-	Longitude   float64 `json:"longitude"`
+	EventKey    string   `json:"event_key"`
+	MsgID       string   `json:"msg_id,omitempty"`
+	Source      string   `json:"source"`
+	Severity    string   `json:"severity"`
+	Headline    string   `json:"headline"`
+	Event       string   `json:"event"`
+	Description string   `json:"description,omitempty"`
+	Latitude    *float64 `json:"latitude,omitempty"`
+	Longitude   *float64 `json:"longitude,omitempty"`
 	// Path is the optional stretch (two or more points); a client draws a line
 	// through it instead of a single pin.
-	Path        []core.GeoPoint `json:"path,omitempty"`
-	EffectiveAt *time.Time      `json:"effective_at,omitempty"`
-	ExpiresAt   *time.Time      `json:"expires_at,omitempty"`
-	UpdatedAt   time.Time       `json:"updated_at"`
+	Path []core.GeoPoint `json:"path,omitempty"`
+	// Teryt lists the TERYT boundary codes the hazard covers (IMGW meteo
+	// warnings carry poviats); the map fetches their outlines from
+	// /api/geo/teryt and draws the warning areas.
+	Teryt       []string   `json:"teryt,omitempty"`
+	EffectiveAt *time.Time `json:"effective_at,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // homeHazardJSON is the client-side payload of one home hazard card,
@@ -215,13 +219,15 @@ type homeHazardJSON struct {
 	Longitude   *float64 `json:"longitude,omitempty"`
 }
 
-// handleEventsMap serves the public JSON of active hazards that carry
-// coordinates, so the home map can draw them as icons.
+// handleEventsMap serves the public JSON of active hazards that can be
+// drawn on the home map: a point, a stretch (road segment) or TERYT areas
+// (the warning-areas layer).
 func (s *Server) handleEventsMap(w http.ResponseWriter, r *http.Request) {
 	events := make([]mapEventView, 0, 16)
 	for _, h := range s.activeHazards() {
-		// A hazard is mappable with a point or with a stretch (road segment).
-		if (h.Latitude == nil || h.Longitude == nil) && len(h.Path) < 2 {
+		codes := terytCodes(h.Areas)
+		hasPoint := h.Latitude != nil && h.Longitude != nil
+		if !hasPoint && len(h.Path) < 2 && len(codes) == 0 {
 			continue
 		}
 		ev := mapEventView{
@@ -232,15 +238,18 @@ func (s *Server) handleEventsMap(w http.ResponseWriter, r *http.Request) {
 			Headline:    h.Headline,
 			Event:       h.Event,
 			Description: h.Description,
-			Latitude:    *h.Latitude,
-			Longitude:   *h.Longitude,
+			Latitude:    h.Latitude,
+			Longitude:   h.Longitude,
 			Path:        h.Path,
+			Teryt:       codes,
 			EffectiveAt: h.EffectiveAt,
 			ExpiresAt:   h.ExpiresAt,
 			UpdatedAt:   h.UpdatedAt,
 		}
-		if ev.Latitude == 0 && ev.Longitude == 0 && len(ev.Path) > 0 {
-			ev.Latitude, ev.Longitude = ev.Path[0].Lat, ev.Path[0].Lon
+		// A stretch-only hazard anchors its popup on the first path point.
+		if (ev.Latitude == nil || ev.Longitude == nil || (*ev.Latitude == 0 && *ev.Longitude == 0)) && len(ev.Path) > 0 {
+			lat, lon := ev.Path[0].Lat, ev.Path[0].Lon
+			ev.Latitude, ev.Longitude = &lat, &lon
 		}
 		events = append(events, ev)
 	}

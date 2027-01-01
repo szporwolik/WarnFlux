@@ -88,6 +88,7 @@ installation guide**.
 - [docs/weather-schema.md](docs/weather-schema.md) — weather wire format
 - [docs/durability.md](docs/durability.md) — delivery & durability guarantees
 - [docs/offline-mode.md](docs/offline-mode.md) — off-grid operation
+- [docs/teryt-boundaries.md](docs/teryt-boundaries.md) — TERYT boundary dataset behind the map's warning areas (GUGiK PRG)
 - [docs/time-sync.md](docs/time-sync.md) — keeping the station clock right (NTP, GPS, LAN time server)
 - [docs/resilience.md](docs/resilience.md) — hardening notes
 - [docs/operations.md](docs/operations.md) — runbook: what runs where, boot sequence, health checks, upgrades, troubleshooting

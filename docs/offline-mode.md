@@ -12,7 +12,7 @@ switches the maps to a local tile tree. The switch takes effect
 | Internet sources | Suspended (`imgw`, `openmeteo`, `rso`, `gios`, `giosaq`, `gddkia`, `metar`, `adsb`, `aprs-inet`). Their runs are cancelled and no restart is scheduled until the station goes online again. Health page shows them as amber `SUSPENDED`. |
 | Internet actions | Held, not executed: `smtp`, `http_webhook`, `discord` workers wait with their queued requests (durable jobs stay `saved`, attempts are not spent). On going online, everything delivers. |
 | Password reset | Self-service email reset is unavailable ("contact an administrator") — no email leaves the station. |
-| Maps | The browser uses the **bundled Leaflet** (no unpkg) and the station's own tile tree (`/tiles/{z}/{x}/{y}.jpg`). MapLibre (vector styles) and the RainViewer radar are internet features and are skipped. |
+| Maps | The browser uses the **bundled Leaflet** (no unpkg) and the station's own tile tree (`/tiles/{z}/{x}/{y}.jpg`). MapLibre (vector styles) and the RainViewer radar are internet features and are skipped. The TERYT warning areas still draw: their PRG outlines are embedded in the binary. |
 | Local functions | **Untouched**: SQLite storage, the local MQTT broker, APRS radio (KISS/TNC), Meshtastic (serial), the GSM modem (SMS), the EMCOM panel, local radio routing, the archive, the admin UI. |
 
 ## Local map tiles
@@ -25,6 +25,21 @@ switches the maps to a local tile tree. The switch takes effect
   `-v ./WF_Map:/data/tiles:ro` with `tiles_dir: /data/tiles`.
   Every operator can drop in their own tiles without rebuilding the image.
 - Empty `tiles_dir` → maps work only online.
+
+## Local TERYT boundaries
+
+- The warning-areas layer draws TERYT warnings (IMGW meteo poviats, the
+  local gminas) as light polygons with a label in the middle of the area.
+  The PRG outlines (GUGiK) are **embedded in the binary** under
+  `internal/geo/boundaries/data/*.json.gz`: poviats for the whole country,
+  voivodeships and the Małopolska gminas. See
+  [teryt-boundaries.md](./teryt-boundaries.md) for the data source, the
+  regeneration tool and the format.
+- `GET /api/geo/teryt?codes=…` answers the requested units from the
+  embedded catalogue; the browser asks only for the codes the active
+  hazards name, and caches them for the page lifetime. No request leaves
+  the station, online or offline.
+- Attribution: **GUGiK PRG**, printed in the map footer (`home.attrib.teryt`).
 
 ## Internet audit (where WarnFlux touches the network)
 

@@ -167,7 +167,7 @@ func (s *Server) buildHelpView(lang string) helpView {
 				"help.start.1", "help.start.2", "help.start.3", "help.start.4",
 			}},
 			{Title: "help.general.title", Icon: "i-info-circle", Items: []string{
-				"help.general.1", "help.general.2", "help.general.3",
+				"help.general.1", "help.general.2", "help.general.3", "help.general.4",
 			}},
 			{Title: "help.dashboard.title", Icon: "i-house", Items: []string{
 				"help.dashboard.1", "help.dashboard.2",

@@ -1529,21 +1529,23 @@
   // wfBadge renders one unified pin. opts: color, glyph (SVG or HTML),
   // rot (glyph rotation, e.g. the aircraft track), size (default 24),
   // hollow (transparent fill, glyph in the category color — used for
-  // moving traffic so it stays visually quiet) and an optional halo
-  // label under the pin.
+  // moving traffic so it stays visually quiet), center (no pointer tail
+  // and anchored on the badge centre — moving targets whose track and
+  // heading vectors start at the position, not under the pin tip) and an
+  // optional halo label under the pin.
   function wfBadge(opts) {
     var color = opts.color || "#607d8b";
     var sz = opts.size || 24;
     var glyph = '<span style="display:inline-flex;transform:rotate(' + (opts.rot || 0) + 'deg)">' + (opts.glyph || "") + '</span>';
-    var cls = "wf-badge" + (opts.hollow ? " hollow" : "");
+    var cls = "wf-badge" + (opts.hollow ? " hollow" : "") + (opts.center ? " centered" : "");
     var html = '<span class="' + cls + '" style="--wf-bg:' + color + ';width:' + sz + 'px;height:' + sz + 'px">' + glyph + '</span>';
-    var size = [sz, sz + 6];
-    var anchor = [sz / 2, sz + 4];
+    var size = opts.center ? [sz, sz] : [sz, sz + 6];
+    var anchor = opts.center ? [sz / 2, sz / 2] : [sz / 2, sz + 4];
     if (opts.label) {
       html = '<span class="wf-badge-wrap">' + html +
         '<span class="wf-station-label">' + esc(opts.label) + '</span></span>';
       size = [96, sz + 22];
-      anchor = [48, sz + 6];
+      anchor = [48, opts.center ? sz / 2 : sz + 6];
     }
     return L.divIcon({
       className: "wf-badge-pin",
@@ -1629,7 +1631,8 @@
     return wfBadge({
       color: stationColor(s),
       glyph: ADMIN_ICONS.aprs,
-      label: s.callsign
+      label: s.callsign,
+      center: stationIsMoving(s)
     });
   }
 
@@ -2880,13 +2883,22 @@
           e.marker.remove();
         }
       });
+      // The chip floats a few pixels above the visible pin: the top pin's
+      // anchor tells where its badge top sits (centred badges are shorter
+      // than the tailed ones), so a fixed anchor would overlap the circle.
+      var topAnchorY = 28;
+      var topIcon = top.marker && top.marker.options && top.marker.options.icon;
+      var topAnchor = topIcon && topIcon.options && topIcon.options.iconAnchor;
+      if (topAnchor && typeof topAnchor[1] === "number") {
+        topAnchorY = topAnchor[1];
+      }
       var chip = L.marker(top.latlng, {
         interactive: true,
         zIndexOffset: 5000,
         icon: L.divIcon({
           className: "wf-pin-chip-wrap",
           iconSize: [34, 20],
-          iconAnchor: [17, 46],
+          iconAnchor: [17, topAnchorY + 23],
           html: '<span class="wf-pin-chip">+' + hidden.length + '</span>'
         })
       });
@@ -3124,7 +3136,6 @@
   }
 
   // ---- aircraft layer (ADS-B): minute vector + 3-5 minute trail ----
-  var aircraftLayer = null;
   var lastAircraft = [];
   var aircraftMarkers = {};
   var AIRCRAFT_POLL_MS = 15 * 1000;
@@ -3132,11 +3143,22 @@
   // planeIcon renders one aircraft as a small hollow badge with the
   // track-rotated plane glyph. The whole aircraft layer stays neutral
   // gray so planes never compete with the alert colors: airborne targets
-  // are a light blue-gray, grounded ones a darker gray.
+  // are a light blue-gray, grounded ones a darker gray. The badge is
+  // centre-anchored (no pin tail) so the minute vector and the trail
+  // start at the middle of the icon.
   function planeIcon(a) {
     var rot = a.track_deg != null ? a.track_deg : 0;
-    var color = a.on_ground ? "#78909c" : "#b0bec5";
-    return wfBadge({ color: color, glyph: BADGE_GLYPHS.plane, rot: rot, hollow: true, size: 18 });
+    return wfBadge({ color: aircraftColor(a), glyph: BADGE_GLYPHS.plane, rot: rot, hollow: true, size: 18, center: true });
+  }
+
+  // aircraftColor keeps planes a quiet gray in both themes; the light
+  // map needs a darker tone or the hollow glyph washes out.
+  function aircraftColor(a) {
+    var light = document.documentElement.getAttribute("data-theme") === "light";
+    if (a.on_ground) {
+      return light ? "#455a64" : "#78909c";
+    }
+    return light ? "#546e7a" : "#b0bec5";
   }
 
   function aircraftPopup(a) {
@@ -3179,7 +3201,7 @@
           if (!a.latitude || !a.longitude) {
             return;
           }
-          var vecColor = a.on_ground ? "#78909c" : "#b0bec5";
+          var vecColor = aircraftColor(a);
           var marker = L.marker([a.latitude, a.longitude], { icon: planeIcon(a), riseOnHover: true });
           marker.bindTooltip(trf("map.aircraft.tip", a.callsign || a.icao24), { direction: "top" });
           marker.bindPopup(aircraftPopup(a));

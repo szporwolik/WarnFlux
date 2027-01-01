@@ -2838,6 +2838,10 @@ a.group-chip:hover { border-color: var(--focus); color: var(--accent); }
 }
 .wf-badge.hollow::after { border-top-color: var(--wf-bg, #607d8b); }
 [data-theme="light"] .wf-badge.hollow { background: rgba(255, 255, 255, 0.65); }
+/* Centre-anchored badge for moving targets: the circle sits exactly on the
+   reported position (no pointer tail), so track and heading vectors leave
+   from the middle of the icon instead of from under a pin tip. */
+.wf-badge.centered::after { display: none; }
 .wf-badge-wrap {
   display: flex;
   flex-direction: column;

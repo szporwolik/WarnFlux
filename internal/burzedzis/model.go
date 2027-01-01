@@ -131,19 +131,23 @@ func DirectionName(code string) string {
 	}
 }
 
-// providerTimeLayout is the provider's UTC timestamp
-// ("2026-10-13 13:38:00").
-const providerTimeLayout = "2006-01-02 15:04:05"
+// providerTimeLayouts are the provider's UTC timestamp layouts. For months
+// the feed sent "2026-10-13 13:38:00"; in January 2027 the live answers
+// started omitting the seconds ("2027-01-01 19:00"), so both forms are
+// accepted.
+var providerTimeLayouts = []string{"2006-01-02 15:04:05", "2006-01-02 15:04"}
 
 // ParseUTC parses one provider timestamp. The documented zone is UTC, which
 // the live feed confirms (a warning published at 15:38 Warsaw time arrives
 // as 13:38).
 func ParseUTC(s string) (time.Time, error) {
-	t, err := time.ParseInLocation(providerTimeLayout, strings.TrimSpace(s), time.UTC)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("malformed provider timestamp %q", s)
+	v := strings.TrimSpace(s)
+	for _, layout := range providerTimeLayouts {
+		if t, err := time.ParseInLocation(layout, v, time.UTC); err == nil {
+			return t, nil
+		}
 	}
-	return t, nil
+	return time.Time{}, fmt.Errorf("malformed provider timestamp %q", s)
 }
 
 // SOAP request bodies. encoding/xml renders each element name from its tag,

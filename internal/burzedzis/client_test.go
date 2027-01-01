@@ -57,6 +57,21 @@ const warningsStorm = `<?xml version="1.0" encoding="UTF-8"?>
 <traba xsi:type="xsd:int">0</traba><traba_od_dnia xsi:type="xsd:string">0</traba_od_dnia><traba_do_dnia xsi:type="xsd:string">0</traba_do_dnia>
 </return></ns1:ostrzezenia_pogodoweResponse></SOAP-ENV:Body></SOAP-ENV:Envelope>`
 
+// warningsMinutes is the current live shape of an in-force warning: the
+// provider sends minute-precision windows ("2027-01-01 19:00") without
+// seconds. Same degrees as warningsStorm so the assertions can share the
+// in-force count.
+const warningsMinutes = `<?xml version="1.0" encoding="UTF-8"?>
+<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ns1="https://burze.dzis.net/soap.php">
+<SOAP-ENV:Body><ns1:ostrzezenia_pogodoweResponse><return xsi:type="ns1:MyComplexTypeOstrzezenia">
+<mroz xsi:type="xsd:int">0</mroz><mroz_od_dnia xsi:type="xsd:string">0</mroz_od_dnia><mroz_do_dnia xsi:type="xsd:string">0</mroz_do_dnia>
+<upal xsi:type="xsd:int">0</upal><upal_od_dnia xsi:type="xsd:string">0</upal_od_dnia><upal_do_dnia xsi:type="xsd:string">0</upal_do_dnia>
+<wiatr xsi:type="xsd:int">1</wiatr><wiatr_od_dnia xsi:type="xsd:string">2027-01-01 19:00</wiatr_od_dnia><wiatr_do_dnia xsi:type="xsd:string">2027-01-02 15:00</wiatr_do_dnia>
+<opad xsi:type="xsd:int">0</opad><opad_od_dnia xsi:type="xsd:string">0</opad_od_dnia><opad_do_dnia xsi:type="xsd:string">0</opad_do_dnia>
+<burza xsi:type="xsd:int">3</burza><burza_od_dnia xsi:type="xsd:string">2027-01-01 20:00</burza_od_dnia><burza_do_dnia xsi:type="xsd:string">2027-01-02 02:00</burza_do_dnia>
+<traba xsi:type="xsd:int">0</traba><traba_od_dnia xsi:type="xsd:string">0</traba_od_dnia><traba_do_dnia xsi:type="xsd:string">0</traba_do_dnia>
+</return></ns1:ostrzezenia_pogodoweResponse></SOAP-ENV:Body></SOAP-ENV:Envelope>`
+
 // warningsUnreadable is a COMPLETE envelope (all six phenomena, as the
 // provider always ships them) whose wind and rain windows cannot be read.
 const warningsUnreadable = `<?xml version="1.0" encoding="UTF-8"?>
@@ -175,6 +190,7 @@ func TestWarningsSnapshot(t *testing.T) {
 	}{
 		{name: "quiet", reply: warningsQuiet},
 		{name: "storm and wind in force", reply: warningsStorm, inF: 2},
+		{name: "minute-precision windows in force", reply: warningsMinutes, inF: 2},
 		{name: "unreadable windows are rejected", reply: warningsUnreadable, reject: []string{"wind", "rain"}},
 	}
 	for _, c := range cases {
@@ -355,5 +371,41 @@ func TestIncompleteAnswersAreErrors(t *testing.T) {
 	}
 	if len(got.Rejected) != 2 || len(got.InForce) != 0 {
 		t.Errorf("rejected/in force = %v/%d, want the two unreadable windows rejected", got.Rejected, len(got.InForce))
+	}
+}
+
+// TestParseUTCWindowLayouts pins both provider timestamp forms: the
+// documented one with seconds and the minute-precision one the live feed
+// switched to in January 2027. A missing or garbage value still fails.
+func TestParseUTCWindowLayouts(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"2026-10-13 13:38:00", "2026-10-13T13:38:00Z", true},
+		{"2027-01-01 19:00", "2027-01-01T19:00:00Z", true},
+		{"2027-01-02 15:00", "2027-01-02T15:00:00Z", true},
+		{"2027-01-01T19:00", "", false},
+		{"2027-01-01", "", false},
+		{"0", "", false},
+		{"brak", "", false},
+		{"", "", false},
+	}
+	for _, c := range cases {
+		got, err := ParseUTC(c.in)
+		if c.ok {
+			if err != nil {
+				t.Errorf("ParseUTC(%q) failed: %v", c.in, err)
+				continue
+			}
+			if got.Format(time.RFC3339) != c.want {
+				t.Errorf("ParseUTC(%q) = %s, want %s", c.in, got.Format(time.RFC3339), c.want)
+			}
+			continue
+		}
+		if err == nil {
+			t.Errorf("ParseUTC(%q) = %s, want an error", c.in, got)
+		}
 	}
 }

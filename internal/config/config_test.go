@@ -441,6 +441,51 @@ func TestLoadWebBasePath(t *testing.T) {
 	}
 }
 
+func TestLoadWebTilesConfig(t *testing.T) {
+	// A complete custom basemap block loads as written: strings trimmed,
+	// numbers kept.
+	cfg, err := Load(writeTempConfig(t, `web:
+  tiles_url: "  https://tiles.example.test/moa/{z}/{x}/{y}.jpg  "
+  tiles_min_zoom: 10
+  tiles_max_zoom: 18
+  tiles_bounds: " 49.805,19.58,50.395,20.665 "
+  tiles_attribution: " MOA-EMCOM © SP9MOA "
+`))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Web.TilesURL != "https://tiles.example.test/moa/{z}/{x}/{y}.jpg" {
+		t.Errorf("tiles_url = %q", cfg.Web.TilesURL)
+	}
+	if cfg.Web.TilesMinZoom != 10 || cfg.Web.TilesMaxZoom != 18 {
+		t.Errorf("zoom range = %d..%d, want 10..18", cfg.Web.TilesMinZoom, cfg.Web.TilesMaxZoom)
+	}
+	if cfg.Web.TilesBounds != "49.805,19.58,50.395,20.665" {
+		t.Errorf("tiles_bounds = %q", cfg.Web.TilesBounds)
+	}
+	if cfg.Web.TilesAttribution != "MOA-EMCOM © SP9MOA" {
+		t.Errorf("tiles_attribution = %q", cfg.Web.TilesAttribution)
+	}
+
+	// A template without all three placeholders would request one tile
+	// for every cell; impossible zoom ranges and boxes are rejected too.
+	for _, bad := range []string{
+		"web:\n  tiles_url: \"https://tiles.example.test/all.jpg\"\n",
+		"web:\n  tiles_url: \"https://tiles.example.test/{z}/{x}.jpg\"\n",
+		"web:\n  tiles_min_zoom: 12\n  tiles_max_zoom: 10\n",
+		"web:\n  tiles_max_zoom: 30\n",
+		"web:\n  tiles_min_zoom: 25\n",
+		"web:\n  tiles_bounds: \"49.8,19.5,50.4\"\n",
+		"web:\n  tiles_bounds: \"50.4,19.5,49.8,20.6\"\n",
+		"web:\n  tiles_bounds: \"49.8,20.6,50.4,19.5\"\n",
+		"web:\n  tiles_bounds: \"a,b,c,d\"\n",
+	} {
+		if _, err := Load(writeTempConfig(t, bad)); err == nil {
+			t.Errorf("expected error for %q, got nil", bad)
+		}
+	}
+}
+
 func TestLoadTimezone(t *testing.T) {
 	// Default: Europe/Warsaw even without an explicit setting.
 	cfg, err := Load(writeTempConfig(t, "app:\n  log_level: info\n"))

@@ -148,6 +148,9 @@ type homeView struct {
 	// ForceTiles does the tile part only, even while online (Config).
 	OfflineMode bool
 	ForceTiles  bool
+	// MapTiles is the optional operator-configured basemap (web.tiles_*):
+	// stamped on <body> for the map script.
+	MapTiles mapTilesView
 }
 
 // emcomChipView is one EMCOM network's readiness status as shown in the
@@ -319,6 +322,7 @@ func (s *Server) buildHomeView(lang string) homeView {
 		RepoURL:     repoURL,
 		OfflineMode: s.OfflineMode(),
 		ForceTiles:  s.forceTiles.Load(),
+		MapTiles:    s.mapTiles(),
 	}
 
 	// One EMCOM read serves both the hazard list and the header chips.

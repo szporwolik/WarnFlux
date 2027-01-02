@@ -165,6 +165,8 @@ type meshtasticView struct {
 	CenterLon   float64
 	OfflineMode bool
 	ForceTiles  bool
+	// MapTiles is the optional operator-configured basemap (web.tiles_*).
+	MapTiles mapTilesView
 
 	// messages tab
 	Messages []meshtasticMessageView
@@ -226,6 +228,7 @@ func (s *Server) handleMeshtasticPage(w http.ResponseWriter, r *http.Request) {
 		Dir:           "all",
 		OfflineMode:   s.OfflineMode(),
 		ForceTiles:    s.forceTiles.Load(),
+		MapTiles:      s.mapTiles(),
 	}
 	if s.meshtastic != nil && s.meshtastic.Enabled() {
 		v.Radio = s.meshtastic.RadioConfig()

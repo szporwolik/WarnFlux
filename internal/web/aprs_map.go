@@ -47,6 +47,8 @@ type aprsMapView struct {
 
 	OfflineMode bool
 	ForceTiles  bool
+	// MapTiles is the optional operator-configured basemap (web.tiles_*).
+	MapTiles mapTilesView
 
 	// Messages tab (history payload + feedback; see aprsMessagesData).
 	aprsMessagesData
@@ -103,6 +105,7 @@ func (s *Server) handleAPRSPage(w http.ResponseWriter, r *http.Request) {
 		Tab:         "map",
 		OfflineMode: s.OfflineMode(),
 		ForceTiles:  s.forceTiles.Load(),
+		MapTiles:    s.mapTiles(),
 	}
 	if r.URL.Query().Get("tab") == "msgs" {
 		v.Tab = "msgs"

@@ -26,6 +26,9 @@ type publicChrome struct {
 	OfflineMode  bool
 	ForceTiles   bool
 	Disclaimer   string
+	// MapTiles is the optional operator-configured basemap (web.tiles_*):
+	// stamped on <body> so the hazard popup's mini map uses it too.
+	MapTiles mapTilesView
 	// About is the operator-authored system intro (markdown); empty
 	// hides both the one-time popup and the header help button.
 	About template.HTML
@@ -44,6 +47,7 @@ func (s *Server) publicChromeFor() publicChrome {
 		OfflineMode: s.OfflineMode(),
 		ForceTiles:  s.forceTiles.Load(),
 		Disclaimer:  s.DisplayDisclaimer(),
+		MapTiles:    s.mapTiles(),
 		About:       template.HTML(s.DisplayAbout()),
 	}
 }

@@ -858,6 +858,28 @@ web:
   # at runtime and writes it back here, so it survives restarts).
   force_local_tiles: false
 
+  # Optional custom basemap for every map: ONE raster tile set used in
+  # BOTH themes (dark and light) instead of the built-in OpenFreeMap/Esri
+  # providers — e.g. the club's own MOA-EMCOM tiles:
+  #   https://tiles.sp9moa.pl/moa-emcom/{z}/{x}/{y}.jpg
+  # The template must contain {z}, {x} and {y}. Leave empty to keep the
+  # built-in basemap. A single-style tile set usually covers only the
+  # station's area, so set its zoom range and panning box below: the
+  # maps then cannot zoom or scroll outside them.
+  tiles_url: ""
+
+  # Zoom range the custom tile set covers (0 = no clamp).
+  tiles_min_zoom: 0
+  tiles_max_zoom: 0
+
+  # Panning box of the custom tile set: "south,west,north,east" in WGS84
+  # degrees (empty = unlimited).
+  tiles_bounds: ""
+
+  # Credit line shown under the maps for the custom tiles (HTML allowed:
+  # links). Empty falls back to the tile host name.
+  tiles_attribution: ""
+
   # Main system language of BROADCAST notifications: APRS messages and
   # EMCOM group-channel Meshtastic posts are sent in this language.
   # One of "en", "pl" (empty = English). The admin can switch it at

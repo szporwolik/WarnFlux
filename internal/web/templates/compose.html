@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="/static/assets/apple-touch-icon.png">
   <script>window.WF_OFFLINE={{if or .OfflineMode .ForceTiles}}true{{else}}false{{end}};</script>
 </head>
-<body class="app">
+<body class="app"{{if .MapTiles.URL}} data-tiles-template="{{.MapTiles.URL}}" data-tiles-min-zoom="{{.MapTiles.MinZoom}}" data-tiles-max-zoom="{{.MapTiles.MaxZoom}}" data-tiles-bounds="{{.MapTiles.Bounds}}" data-tiles-attrib="{{.MapTiles.AttributionRaw}}"{{end}}>
   {{template "topbar" .}}
   {{template "sidebar" .}}
   <main class="compose-main">

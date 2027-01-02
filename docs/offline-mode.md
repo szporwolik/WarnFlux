@@ -83,7 +83,16 @@ itself plus the map providers listed under *Frontend*.
 - **Online only**: OpenFreeMap vector styles via MapLibre GL (jsdelivr
   CDN), raster tiles from OpenStreetMap/Esri, RainViewer radar. None of
   these are requested while the switch is on.
-- **Offline**: `/tiles/` from the station's own tree.
+- **Custom basemap (online)**: with `web.tiles_url` set, every map uses
+  the operator's own raster tile set for both themes instead of the
+  built-in providers — e.g. the SP9MOA `MOA-EMCOM` tiles
+  (`https://tiles.sp9moa.pl/moa-emcom/{z}/{x}/{y}.jpg`). `web.tiles_min_zoom`
+  / `web.tiles_max_zoom` clamp the zoom range and `web.tiles_bounds`
+  (`"south,west,north,east"`) clamps panning to the area the tile set
+  covers; `web.tiles_attribution` carries the credit line shown under the
+  maps.
+- **Offline**: `/tiles/` from the station's own tree (the local tree
+  wins over `web.tiles_url`).
 - Everything else (fonts, weather icons, APRS symbol sheets, Bootstrap
   icons, all `/api/*` and `/partials/*` calls) is local.
 

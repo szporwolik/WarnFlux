@@ -11,6 +11,76 @@
       window.WF_OFFLINE === true;
   }
 
+  // Optional operator-configured basemap (web.tiles_*): the server stamps
+  // the tile template, zoom range, panning bounds and credit line on
+  // <body data-tiles-*>. One raster tile set serves BOTH themes; nothing
+  // is stamped when the built-in providers are in use.
+  var wfTileCfg = (function () {
+    var b = document.body;
+    function num(name) {
+      var v = parseInt(b.getAttribute("data-tiles-" + name) || "", 10);
+      return isNaN(v) ? 0 : v;
+    }
+    return {
+      url: (b.getAttribute("data-tiles-template") || "").trim(),
+      minZoom: num("min-zoom"),
+      maxZoom: num("max-zoom"),
+      bounds: (b.getAttribute("data-tiles-bounds") || "").trim(),
+      attrib: b.getAttribute("data-tiles-attrib") || ""
+    };
+  })();
+
+  // wfCustomTiles reports whether the maps should use the configured
+  // basemap (never while the offline switch holds: the local tree wins).
+  function wfCustomTiles() {
+    return wfTileCfg.url !== "" && !wfOffline();
+  }
+
+  // wfTileBounds parses the configured "south,west,north,east" box into
+  // a Leaflet bounds object (null when unset or malformed).
+  function wfTileBounds() {
+    if (!wfCustomTiles() || wfTileCfg.bounds === "") {
+      return null;
+    }
+    var p = wfTileCfg.bounds.split(",").map(function (s) { return parseFloat(s); });
+    if (p.length !== 4 || p.some(function (v) { return isNaN(v); })) {
+      return null;
+    }
+    return L.latLngBounds([p[0], p[1]], [p[2], p[3]]);
+  }
+
+  // wfTileLayerOpts carries the custom basemap limits (zoom range and the
+  // covered bounds) into one L.tileLayer call.
+  function wfTileLayerOpts() {
+    var opts = { maxZoom: 19 };
+    if (!wfCustomTiles()) {
+      return opts;
+    }
+    if (wfTileCfg.minZoom > 0) { opts.minZoom = wfTileCfg.minZoom; }
+    if (wfTileCfg.maxZoom > 0) { opts.maxZoom = wfTileCfg.maxZoom; }
+    var b = wfTileBounds();
+    if (b) { opts.bounds = b; }
+    return opts;
+  }
+
+  // wfApplyMapLimits clamps a map to the configured zoom range and
+  // panning box: the custom tile set only covers that area.
+  function wfApplyMapLimits(map) {
+    if (!map || !wfCustomTiles()) {
+      return;
+    }
+    if (wfTileCfg.minZoom > 0) { map.setMinZoom(wfTileCfg.minZoom); }
+    if (wfTileCfg.maxZoom > 0) { map.setMaxZoom(wfTileCfg.maxZoom); }
+    var b = wfTileBounds();
+    if (b) { map.setMaxBounds(b); }
+  }
+
+  // wfMapMinZoom is the lowest zoom an initial setView should ask for
+  // (0 when no custom tile range is configured).
+  function wfMapMinZoom() {
+    return wfCustomTiles() ? wfTileCfg.minZoom : 0;
+  }
+
   // web.base_path: the server re-prefixes the static URLs, but the ones this
   // script derives from window.location at runtime must be trimmed by hand.
   // The prefix arrives in <meta name="wf-base"> (injected by the server).
@@ -63,11 +133,14 @@
   }
 
   // wfTileURL picks the shared base tiles for every admin map: the
-  // station's own tree in offline mode, the light/dark provider
-  // otherwise.
+  // station's own tree in offline mode, the operator's custom basemap
+  // when configured, the light/dark provider otherwise.
   function wfTileURL() {
     if (wfOffline()) {
       return "/tiles/{z}/{x}/{y}.jpg";
+    }
+    if (wfCustomTiles()) {
+      return wfTileCfg.url;
     }
     var dark = document.documentElement.getAttribute("data-theme") !== "light";
     return dark
@@ -77,9 +150,13 @@
 
   // wfMapAttrib is the matching attribution line for the tiles above.
   function wfMapAttrib() {
-    return wfOffline()
-      ? "WarnFlux (local tiles)"
-      : '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> © <a href="https://www.esri.com/en-us/legal/terms/data-attributions" target="_blank" rel="noopener noreferrer">Esri</a> · <a href="https://leafletjs.com/" target="_blank" rel="noopener noreferrer">Leaflet</a>';
+    if (wfOffline()) {
+      return "WarnFlux (local tiles)";
+    }
+    if (wfCustomTiles()) {
+      return wfTileCfg.attrib;
+    }
+    return '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> © <a href="https://www.esri.com/en-us/legal/terms/data-attributions" target="_blank" rel="noopener noreferrer">Esri</a> · <a href="https://leafletjs.com/" target="_blank" rel="noopener noreferrer">Leaflet</a>';
   }
 
   // The renderer line under the map: Leaflet always hosts it, but vector
@@ -1096,6 +1173,20 @@
         marker: { color: "#1565c0", fillColor: "#64b5f6" }
       };
     }
+    // Operator-configured basemap (web.tiles_url): ONE raster tile set
+    // for BOTH themes — no vector styles, no internet provider. The
+    // theme still picks the marker colours.
+    if (wfCustomTiles()) {
+      return {
+        style: null,
+        raster: wfTileCfg.url,
+        glLabel: wfTileCfg.attrib,
+        rasterLabel: wfTileCfg.attrib,
+        marker: theme === "light"
+          ? { color: "#0d47a1", fillColor: "#1976d2" }
+          : { color: "#1565c0", fillColor: "#64b5f6" }
+      };
+    }
     // One tile server (OpenFreeMap); OpenMapTiles/OpenStreetMap are data
     // attributions, not additional tile sources.
     var glLabel = '<a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> (data: <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>)';
@@ -1156,7 +1247,9 @@
       }
     }
     if (!layer) {
-      layer = L.tileLayer(t.raster, { maxZoom: 19, pane: "aprsBase" }).addTo(map);
+      var opts = wfTileLayerOpts();
+      opts.pane = "aprsBase";
+      layer = L.tileLayer(t.raster, opts).addTo(map);
       mode = "raster";
       // Offline raster: stretch the deepest local tiles past the tree's
       // limit so zooming never shows empty squares.
@@ -1321,7 +1414,8 @@
     if (map || !window.L) {
       return;
     }
-    map = L.map(el, { attributionControl: false }).setView([lat, lon], 11);
+    map = L.map(el, { attributionControl: false }).setView([lat, lon], Math.max(11, wfMapMinZoom()));
+    wfApplyMapLimits(map);
     map.createPane("aprsBase");
     map.getPane("aprsBase").style.zIndex = 200;
     map.createPane("aprsRadar");
@@ -3829,8 +3923,9 @@
       return;
     }
     initialized = true;
-    map = L.map(mapEl, { attributionControl: false }).setView(center, 11);
-    var pickerBase = L.tileLayer(wfTileURL(), { maxZoom: 19 }).addTo(map);
+    map = L.map(mapEl, { attributionControl: false }).setView(center, Math.max(11, wfMapMinZoom()));
+    wfApplyMapLimits(map);
+    var pickerBase = L.tileLayer(wfTileURL(), wfTileLayerOpts()).addTo(map);
     // Offline: stretch the deepest local tiles past the tree's limit.
     clampNativeZoom(pickerBase);
     var attribEl = document.getElementById("compose-map-attrib");
@@ -4384,7 +4479,8 @@
     wfLoadLeaflet(function () {
       if (!window.L || !document.body.contains(el)) { return; }
       var map = L.map(el, { attributionControl: false, scrollWheelZoom: false }).setView([lat, lon], 13);
-      var base = L.tileLayer(wfTileURL(), { maxZoom: 19 }).addTo(map);
+      wfApplyMapLimits(map);
+      var base = L.tileLayer(wfTileURL(), wfTileLayerOpts()).addTo(map);
       clampNativeZoom(base);
       var attrib = document.getElementById("hz-mini-attrib");
       if (attrib) { attrib.innerHTML = wfMapAttrib(); }

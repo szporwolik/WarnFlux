@@ -193,6 +193,8 @@ type composeView struct {
 	// ForceTiles does the same even while online (the Config switch).
 	OfflineMode bool
 	ForceTiles  bool
+	// MapTiles is the optional operator-configured basemap (web.tiles_*).
+	MapTiles mapTilesView
 
 	NavDashboard     bool
 	NavUsers         bool
@@ -1119,6 +1121,7 @@ func (s *Server) buildComposeView(lang string, form composeForm) composeView {
 		NavCompose:   true,
 		OfflineMode:  s.OfflineMode(),
 		ForceTiles:   s.forceTiles.Load(),
+		MapTiles:     s.mapTiles(),
 		// Editing opens the panel on the initial render; a fresh page
 		// starts with the issued list and a collapsed panel.
 		ShowForm: form.EventKey != "",

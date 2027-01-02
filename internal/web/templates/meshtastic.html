@@ -9,7 +9,7 @@
   <link rel="icon" href="/static/assets/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="/static/assets/apple-touch-icon.png">
 </head>
-<body class="app">
+<body class="app"{{if .MapTiles.URL}} data-tiles-template="{{.MapTiles.URL}}" data-tiles-min-zoom="{{.MapTiles.MinZoom}}" data-tiles-max-zoom="{{.MapTiles.MaxZoom}}" data-tiles-bounds="{{.MapTiles.Bounds}}" data-tiles-attrib="{{.MapTiles.AttributionRaw}}"{{end}}>
   {{template "topbar" .}}
   {{template "sidebar" .}}
   <main class="users-main">
@@ -46,7 +46,7 @@
              data-lbl-inactive-m="{{tr .Lang "meshtastic.trace_inactive_m"}}"
              data-lbl-inactive-h="{{tr .Lang "meshtastic.trace_inactive_h"}}"
              data-lbl-inactive-d="{{tr .Lang "meshtastic.trace_inactive_d"}}"></div>
-        <p class="aprs-map-attrib"><span id="mesh-admin-tiles-attrib"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> © <a href="https://www.esri.com/en-us/legal/terms/data-attributions" target="_blank" rel="noopener noreferrer">Esri</a></span> · <a href="https://leafletjs.com/" target="_blank" rel="noopener noreferrer">Leaflet</a></p>
+        <p class="aprs-map-attrib"><span id="mesh-admin-tiles-attrib">{{if .MapTiles.Attribution}}{{.MapTiles.Attribution}}{{else}}<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> © <a href="https://www.esri.com/en-us/legal/terms/data-attributions" target="_blank" rel="noopener noreferrer">Esri</a>{{end}}</span> · <a href="https://leafletjs.com/" target="_blank" rel="noopener noreferrer">Leaflet</a></p>
       </div>
       {{else}}
       <p class="home-none">{{tr .Lang "meshmap.disabled"}}</p>
@@ -461,10 +461,13 @@
 
         if (!traceMap) {
           var OFFLINE = (document.body.getAttribute("data-offline") === "1") || window.WF_OFFLINE === true;
+          var traceTilesURL = OFFLINE ? "" : (document.body.getAttribute("data-tiles-template") || "").trim();
           var raster = OFFLINE ? "/tiles/{z}/{x}/{y}.jpg"
-            : (document.documentElement.getAttribute("data-theme") === "light"
-              ? "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
-              : "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}");
+            : (traceTilesURL !== ""
+              ? traceTilesURL
+              : (document.documentElement.getAttribute("data-theme") === "light"
+                ? "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
+                : "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"));
           traceMap = L.map(mapBox, { attributionControl: false, zoomControl: false, dragging: false,
             scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false });
           traceBase = L.tileLayer(raster, { maxZoom: 19 });
@@ -696,14 +699,48 @@
     var MESH_COLOR = "#8e24aa";
 
     // Same basemap idea as the APRS map: the local tile tree in offline
-    // mode, otherwise a free raster provider matching the theme.
+    // mode, the operator-configured basemap (web.tiles_*, one tile set
+    // for both themes) when stamped on <body>, otherwise a free raster
+    // provider matching the theme.
+    var tileCfg = {
+      url: (document.body.getAttribute("data-tiles-template") || "").trim(),
+      minZoom: parseInt(document.body.getAttribute("data-tiles-min-zoom") || "", 10) || 0,
+      maxZoom: parseInt(document.body.getAttribute("data-tiles-max-zoom") || "", 10) || 0,
+      bounds: (document.body.getAttribute("data-tiles-bounds") || "").trim()
+    };
+    var customTiles = !OFFLINE && tileCfg.url !== "";
     var raster = OFFLINE ? "/tiles/{z}/{x}/{y}.jpg"
-      : (document.documentElement.getAttribute("data-theme") === "light"
-        ? "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
-        : "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}");
+      : (customTiles
+        ? tileCfg.url
+        : (document.documentElement.getAttribute("data-theme") === "light"
+          ? "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
+          : "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"));
     var attrib = document.getElementById("mesh-admin-tiles-attrib");
     if (attrib && OFFLINE) {
       attrib.textContent = "WarnFlux (local tiles)";
+    }
+    // The custom tile set covers one area and one zoom range: clamp the
+    // map so the operator cannot scroll or zoom outside it.
+    function tileBounds() {
+      var p = tileCfg.bounds.split(",").map(function (s) { return parseFloat(s); });
+      if (p.length !== 4 || p.some(function (v) { return isNaN(v); })) { return null; }
+      return L.latLngBounds([p[0], p[1]], [p[2], p[3]]);
+    }
+    function applyTileLimits(m) {
+      if (!customTiles) { return; }
+      if (tileCfg.minZoom > 0) { m.setMinZoom(tileCfg.minZoom); }
+      if (tileCfg.maxZoom > 0) { m.setMaxZoom(tileCfg.maxZoom); }
+      var b = tileBounds();
+      if (b) { m.setMaxBounds(b); }
+    }
+    function tileLayerOpts() {
+      var o = { maxZoom: 19 };
+      if (!customTiles) { return o; }
+      o.minZoom = tileCfg.minZoom;
+      o.maxZoom = tileCfg.maxZoom > 0 ? tileCfg.maxZoom : 19;
+      var b = tileBounds();
+      if (b) { o.bounds = b; }
+      return o;
     }
 
     // Built lazily: another tab can be active on load, and Leaflet needs
@@ -717,8 +754,9 @@
         map.invalidateSize();
         return;
       }
-      map = L.map(el, { attributionControl: false }).setView([lat, lon], 10);
-      var baseLayer = L.tileLayer(raster, { maxZoom: 19 });
+      map = L.map(el, { attributionControl: false }).setView([lat, lon], customTiles && tileCfg.minZoom > 10 ? tileCfg.minZoom : 10);
+      applyTileLimits(map);
+      var baseLayer = L.tileLayer(raster, tileLayerOpts());
       baseLayer.addTo(map);
       // Offline: stretch the deepest local tiles past the tree's limit
       // so zooming never shows empty squares.

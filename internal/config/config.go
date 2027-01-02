@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -627,6 +628,23 @@ type Web struct {
 	// while the station is online (startup state; the admin Config page
 	// toggles the same switch at runtime).
 	ForceLocalTiles bool
+	// TilesURL switches every map to an operator-provided raster basemap:
+	// one tile template ({z}/{x}/{y}) used in BOTH themes, replacing the
+	// built-in OpenFreeMap/Esri providers. Meant for a single-style tile
+	// set covering the station's own area (e.g. the SP9MOA MOA-EMCOM
+	// tiles). Empty keeps the built-in basemap.
+	TilesURL string
+	// TilesMinZoom and TilesMaxZoom clamp the map zoom range to the zoom
+	// levels the custom tile set covers (0 = no clamp).
+	TilesMinZoom int
+	TilesMaxZoom int
+	// TilesBounds limits map panning to the area the custom tile set
+	// covers: "south,west,north,east" in WGS84 degrees. Empty = no limit.
+	TilesBounds string
+	// TilesAttribution is the credit line shown under the maps for the
+	// custom tiles (HTML allowed: links; operator-authored text, same
+	// trust as About). Empty falls back to the tile host name.
+	TilesAttribution string
 	// SystemLanguage is the default language of broadcast notifications
 	// (APRS messages, EMCOM group-channel Meshtastic posts): an i18n
 	// language code ("en", "pl"). Empty means the i18n default. The
@@ -892,22 +910,27 @@ type fileReceiverSubscription struct {
 }
 
 type fileWeb struct {
-	Enabled         bool         `yaml:"enabled"`
-	Listen          string       `yaml:"listen"`
-	Title           string       `yaml:"title"`
-	Name            string       `yaml:"name"`
-	Header1         string       `yaml:"header1"`
-	Header2         string       `yaml:"header2"`
-	Tagline         string       `yaml:"tagline"`
-	About           string       `yaml:"about"`
-	Disclaimer      string       `yaml:"disclaimer"`
-	Domain          string       `yaml:"domain"`
-	BasePath        string       `yaml:"base_path"`
-	OfflineMode     bool         `yaml:"offline_mode"`
-	TilesDir        string       `yaml:"tiles_dir"`
-	ForceLocalTiles bool         `yaml:"force_local_tiles"`
-	SystemLanguage  string       `yaml:"system_language"`
-	Auth            *fileWebAuth `yaml:"auth"`
+	Enabled          bool         `yaml:"enabled"`
+	Listen           string       `yaml:"listen"`
+	Title            string       `yaml:"title"`
+	Name             string       `yaml:"name"`
+	Header1          string       `yaml:"header1"`
+	Header2          string       `yaml:"header2"`
+	Tagline          string       `yaml:"tagline"`
+	About            string       `yaml:"about"`
+	Disclaimer       string       `yaml:"disclaimer"`
+	Domain           string       `yaml:"domain"`
+	BasePath         string       `yaml:"base_path"`
+	OfflineMode      bool         `yaml:"offline_mode"`
+	TilesDir         string       `yaml:"tiles_dir"`
+	ForceLocalTiles  bool         `yaml:"force_local_tiles"`
+	TilesURL         string       `yaml:"tiles_url"`
+	TilesMinZoom     int          `yaml:"tiles_min_zoom"`
+	TilesMaxZoom     int          `yaml:"tiles_max_zoom"`
+	TilesBounds      string       `yaml:"tiles_bounds"`
+	TilesAttribution string       `yaml:"tiles_attribution"`
+	SystemLanguage   string       `yaml:"system_language"`
+	Auth             *fileWebAuth `yaml:"auth"`
 }
 
 type fileWebAuth struct {
@@ -1304,6 +1327,11 @@ func (f fileConfig) toConfig() Config {
 		cfg.Web.OfflineMode = f.Web.OfflineMode
 		cfg.Web.TilesDir = strings.TrimSpace(f.Web.TilesDir)
 		cfg.Web.ForceLocalTiles = f.Web.ForceLocalTiles
+		cfg.Web.TilesURL = strings.TrimSpace(f.Web.TilesURL)
+		cfg.Web.TilesMinZoom = f.Web.TilesMinZoom
+		cfg.Web.TilesMaxZoom = f.Web.TilesMaxZoom
+		cfg.Web.TilesBounds = strings.TrimSpace(f.Web.TilesBounds)
+		cfg.Web.TilesAttribution = strings.TrimSpace(f.Web.TilesAttribution)
 		cfg.Web.SystemLanguage = strings.ToLower(strings.TrimSpace(f.Web.SystemLanguage))
 		if f.Web.Auth != nil {
 			cfg.Web.Auth = WebAuth{
@@ -1747,6 +1775,24 @@ func (c Config) Validate() error {
 		return fmt.Errorf("web.base_path must be a plain URL path prefix like %q, got %q",
 			"/sosna", c.Web.BasePath)
 	}
+	if c.Web.TilesURL != "" {
+		// The template is handed to Leaflet verbatim: a template without
+		// the placeholders would request the same tile for every cell.
+		for _, ph := range []string{"{z}", "{x}", "{y}"} {
+			if !strings.Contains(c.Web.TilesURL, ph) {
+				return fmt.Errorf("web.tiles_url must be a tile template with {z}, {x} and {y}, got %q", c.Web.TilesURL)
+			}
+		}
+	}
+	if c.Web.TilesMinZoom < 0 || c.Web.TilesMinZoom > 24 ||
+		c.Web.TilesMaxZoom < 0 || c.Web.TilesMaxZoom > 24 ||
+		(c.Web.TilesMaxZoom > 0 && c.Web.TilesMaxZoom < c.Web.TilesMinZoom) {
+		return fmt.Errorf("web.tiles_min_zoom/web.tiles_max_zoom [%d, %d] is not a valid zoom range (0..24, min <= max)",
+			c.Web.TilesMinZoom, c.Web.TilesMaxZoom)
+	}
+	if err := validateTilesBounds(c.Web.TilesBounds); err != nil {
+		return fmt.Errorf("web.tiles_bounds: %w", err)
+	}
 	for i, a := range c.Actions {
 		if !pluginIDPattern.MatchString(a.ID) {
 			return fmt.Errorf("actions[%d].id %q must match %s (lowercase slug; plugin IDs are durable identities)", i, a.ID, pluginIDPattern)
@@ -1999,4 +2045,31 @@ func validBasePath(p string) bool {
 		}
 	}
 	return true
+}
+
+// validateTilesBounds checks the optional web.tiles_bounds box in the
+// "south,west,north,east" WGS84 form the map scripts parse.
+func validateTilesBounds(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	if len(parts) != 4 {
+		return fmt.Errorf(`must be "south,west,north,east" in degrees, got %q`, raw)
+	}
+	var v [4]float64
+	for i, p := range parts {
+		f, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
+		if err != nil {
+			return fmt.Errorf("not a number: %q", strings.TrimSpace(p))
+		}
+		v[i] = f
+	}
+	if v[0] < -90 || v[2] > 90 || v[0] >= v[2] {
+		return fmt.Errorf("latitude range [%g, %g] invalid (want south < north within -90..90)", v[0], v[2])
+	}
+	if v[1] < -180 || v[3] > 180 || v[1] >= v[3] {
+		return fmt.Errorf("longitude range [%g, %g] invalid (want west < east within -180..180)", v[1], v[3])
+	}
+	return nil
 }
